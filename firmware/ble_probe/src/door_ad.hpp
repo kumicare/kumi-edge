@@ -12,9 +12,10 @@ struct ServiceData {
 inline ServiceData door_service(const uint8_t *p, size_t left) {
     while (left) {
         const size_t n = p[0];
-        if (!n || n >= left) break;
-        if (n >= 8 && p[1] == 0x16 && p[2] == 0x95 && p[3] == 0xfe &&
-            p[6] == 0x8b && p[7] == 0x09) {
+        if (!n || n >= left)
+            break;
+        if (n >= 8 && p[1] == 0x16 && p[2] == 0x95 && p[3] == 0xfe && p[6] == 0x8b &&
+            p[7] == 0x09) {
             return {p + 4, n - 3};
         }
         p += n + 1;
