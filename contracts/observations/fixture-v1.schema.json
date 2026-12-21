@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kumi.local/contracts/observations/fixture-v1.schema.json",
+  "title": "Care observation v1 synthetic two-board fixture",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fixtureVersion",
+    "name",
+    "description",
+    "deviceId",
+    "gateways",
+    "observations",
+    "expect"
+  ],
+  "properties": {
+    "fixtureVersion": {"const": "observation-fixture-v1"},
+    "name": {"type": "string", "pattern": "^[a-z0-9-]{1,80}$"},
+    "description": {"type": "string", "minLength": 1},
+    "deviceId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,100}$"},
+    "gateways": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,100}$"}
+    },
+    "observations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Arrival order at the reconciler. Each item must also satisfy observation-v1.schema.json. Event order is recovered from frame evidence, not from this array order.",
+      "items": {"type": "object"}
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "logicalTransitionCount",
+        "refreshCount",
+        "currentState",
+        "duplicateCount",
+        "conflictCount",
+        "ambiguousCount",
+        "lateCount"
+      ],
+      "properties": {
+        "status": {"enum": ["OK", "CONFLICT", "AMBIGUOUS"]},
+        "logicalTransitionCount": {"type": "integer", "minimum": 0},
+        "refreshCount": {"type": "integer", "minimum": 0},
+        "currentState": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN", null]},
+        "duplicateCount": {"type": "integer", "minimum": 0},
+        "conflictCount": {"type": "integer", "minimum": 0},
+        "ambiguousCount": {"type": "integer", "minimum": 0},
+        "lateCount": {"type": "integer", "minimum": 0},
+        "transitionTypes": {
+          "type": "array",
+          "items": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN"]}
+        },
+        "gatewayCoverage": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}

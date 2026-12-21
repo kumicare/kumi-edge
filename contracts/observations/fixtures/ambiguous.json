@@ -1,0 +1,70 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "ambiguous",
+  "description": "Both boards report unsynced records with the same extended counter and different digests. Order and current state cannot be recovered without guessing.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a040",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 6,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "UNSYNCED",
+      "observedAt": null,
+      "monotonicMs": 6000,
+      "rssi": -55,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "281f10e47270f04cbe32e1dc5964ea459c3e30014432c6ee9ff0eaa2414d81cb",
+        "authenticated": true,
+        "sensorFrameCounter": 50,
+        "sensorExtendedCounter": 50
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b040",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 6,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "UNKNOWN",
+      "observedAt": null,
+      "monotonicMs": 6100,
+      "rssi": -81,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "985097220941e004cd4380c0dd8cf9bfa32a7e45263f003fe6e8dd6896f7d6d4",
+        "authenticated": true,
+        "sensorFrameCounter": 50,
+        "sensorExtendedCounter": 50
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "AMBIGUOUS",
+    "logicalTransitionCount": 0,
+    "refreshCount": 0,
+    "currentState": null,
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 1,
+    "lateCount": 0,
+    "transitionTypes": [],
+    "gatewayCoverage": {}
+  }
+}

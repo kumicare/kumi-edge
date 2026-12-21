@@ -1,0 +1,177 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "repeat-vs-fast",
+  "description": "A same-state OPEN re-advertisement is a refresh. A later CLOSED and OPEN remain distinct transitions.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a050",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:00Z",
+      "monotonicMs": 7000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc",
+        "authenticated": true,
+        "sensorFrameCounter": 60,
+        "sensorExtendedCounter": 60
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b050",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:00Z",
+      "monotonicMs": 6900,
+      "rssi": -72,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc",
+        "authenticated": true,
+        "sensorFrameCounter": 60,
+        "sensorExtendedCounter": 60
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a051",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 2,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:01Z",
+      "monotonicMs": 7600,
+      "rssi": -61,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "14a1709822942d5b4065df0cadfe296aab46674c113f25602f90359294f953fa",
+        "authenticated": true,
+        "sensorFrameCounter": 61,
+        "sensorExtendedCounter": 61
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b051",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 2,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:01Z",
+      "monotonicMs": 7700,
+      "rssi": -73,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "b136002428698d6678c7e3f5f9db646dd1de56781f80d3cd19feeec0337e95bd",
+        "authenticated": true,
+        "sensorFrameCounter": 62,
+        "sensorExtendedCounter": 62
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a052",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 3,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:05Z",
+      "monotonicMs": 9000,
+      "rssi": -62,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "aba1b0399f5db6c1a0e21dd864b28eec81d6f2f7483bd27b53672179f30dbe2b",
+        "authenticated": true,
+        "sensorFrameCounter": 63,
+        "sensorExtendedCounter": 63
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b052",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 3,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:04:06Z",
+      "monotonicMs": 9400,
+      "rssi": -70,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "c83fda8c14cbc63d2b48b1300639cc96f0adbd3b77c9d724c2d6a4093967f9b5",
+        "authenticated": true,
+        "sensorFrameCounter": 64,
+        "sensorExtendedCounter": 64
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 3,
+    "refreshCount": 2,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "OPEN",
+      "CLOSED",
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "OPEN:60": [
+        "gateway-a",
+        "gateway-b"
+      ],
+      "CLOSED:63": [
+        "gateway-a"
+      ],
+      "OPEN:64": [
+        "gateway-b"
+      ]
+    }
+  }
+}
