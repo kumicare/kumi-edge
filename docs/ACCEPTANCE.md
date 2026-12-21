@@ -82,10 +82,10 @@ stay under ignored `.local/`.
 
 ## One-command physical check
 
-Stop any older bridge first. Keep the door closed initially, then run from kumi-care:
+Stop any older bridge first. Keep the door closed initially, then run from kumi-edge:
 
 ```sh
-.venv/bin/python scripts/acceptance_session.py
+.venv/bin/python legacy/python-bridge/scripts/acceptance_session.py
 ```
 
 The launcher loads the private .env without executing it as shell code, starts a TLS subscriber
@@ -118,9 +118,9 @@ advertisements enter reports.
 ## Reproducible automated checks
 
 ```sh
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python scripts/check_mqtt_external.py
-.venv/bin/python scripts/verify_transport.py
+(cd legacy/python-bridge && ../../.venv/bin/python -m unittest discover -s tests -v)
+.venv/bin/python legacy/python-bridge/scripts/check_mqtt_external.py
+.venv/bin/python legacy/python-bridge/scripts/verify_transport.py
 ```
 
 The final command sends clearly synthetic envelopes, performs retry/replay tests, and never stops
@@ -135,3 +135,49 @@ delivery, max latency 0.163198 seconds. User said to stop here. progress-snapsho
 limited result. The 10-cycle gate remains incomplete; do not present the one-cycle PASS as
 completion of the full plan. The manually started acceptance process was not terminated by the
 agent; operator can use Ctrl+C to stop it.
+
+<a id="dual-ble"></a>
+## ESP32 + ESP32-S3 雙接收實驗
+
+測試程式位於 `firmware/ble_probe`。兩板使用相同 ESP-IDF C++ 原始碼，分別建置。
+只被動掃描，無須 BLE 配對金鑰，不發布 MQTT，不觸發 LINE。測試韌體會取代原程式，
+燒錄前應先對照晶片、序列埠、Flash 大小，將各板完整 Flash 私下備份並 verify-flash。
+勿將備份上傳或跨板還原。串口速率採 115200。
+
+從 repo 根目錄執行（Python 需安裝 PlatformIO、pyserial）：
+
+```sh
+pio run -d firmware/ble_probe
+# 先核對目前埠名與板型，完成備份後才執行以下燒錄步驟
+pio run -d firmware/ble_probe -e esp32 --target upload --upload-port /dev/cu.usbserial-0001
+pio run -d firmware/ble_probe -e esp32s3 --target upload --upload-port /dev/cu.usbserial-120
+python3 scripts/compare_ble.py --esp32 /dev/cu.usbserial-0001 --esp32s3 /dev/cu.usbserial-120 --seconds 120
+```
+
+等 ready=True，再人工操作開、關並記下各次時間。兩次動作相隔至少 5 秒。
+先做一次，後續再做 10 組。若只有一台收到，先交換擺位並檢查供電。
+兩台都沒有時，先比對 seen 是否持續增加，再用原 Mac 工具確認附近有目標廣播。
+
+- HEALTH 的 active、seen、drops 分別是掃描狀態、所有廣播累計數、應用層丟棄數。
+  drops=0 不代表無線電零漏接。
+- FRAME 只傳目標服務 FE95、產品 098B 的服務資料 SHA-256 前 96 位與 RSSI。
+  PAIR 表示兩路串口在 500 ms 內出現相同內容，以 Mac 單調時鐘比對。
+  同一內容可能重播，配對數不等於開關次數，也不能證明同一個無線封包。
+- 結束碼 0 要求兩板健康、有收訊並且至少配對一次。這只驗證同型號廣播重疊，
+  尚未驗證特定門磁身分、OPEN/CLOSED 或通知。不要把附近其他同型號設備算入實體驗收。
+- 本機測試：`.venv/bin/python -m unittest discover -s tests` 及
+  `clang++ -std=c++17 tests/door_ad_test.cpp -o .local/door_ad_test && .local/door_ad_test`。
+
+### 2026-12-20 實機結果
+
+ESP-IDF 6.1.1、PlatformIO espressif32 9.0.0。兩板原 Flash 均已先完整備份並比對，
+測試映像寫入驗證成功。測試開始後 70 秒內觀察到兩波匹配：
+
+| 時間 | 相同內容配對次數 | Mac 讀取時間差 |
+| --- | ---: | ---: |
+| 第 49–50 秒 | 5 | 0–230 ms |
+| 第 58–59 秒 | 9 | 12–86 ms |
+
+此區間 ESP32 收到 16 筆，ESP32-S3 收到 36 筆，雙方佇列丟棄數均為 0。
+結論限於雙板可以同時收到相同門磁廣播內容。未做解密、身分與方向認定或通知，
+重播不能視為獨立門磁事件，未用來估計漏接率。正式 10 組循環及長時間驗收仍待辦。

@@ -7,7 +7,7 @@ import threading
 
 import paho.mqtt.client as mqtt
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 config = dict(line.split('=', 1) for line in (ROOT / '.local/bridge.env').read_text().splitlines() if '=' in line)
 host = config['MQTT_HOST']
 port = int(config['MQTT_PORT'])

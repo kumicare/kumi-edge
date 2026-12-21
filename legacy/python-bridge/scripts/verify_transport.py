@@ -21,7 +21,7 @@ from event_contract import validate_event
 from mqtt_bridge import Config, Publisher, publish_events
 from outbox import Outbox
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def profile(name):

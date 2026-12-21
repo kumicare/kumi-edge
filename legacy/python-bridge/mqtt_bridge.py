@@ -209,6 +209,8 @@ async def run(config, key):
 
 
 def main():
+    # Preserve the original repo-level outbox, lock and log across the move.
+    os.chdir(Path(__file__).resolve().parents[2])
     os.umask(0o077)
     Path('.local').mkdir(mode=0o700, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s',

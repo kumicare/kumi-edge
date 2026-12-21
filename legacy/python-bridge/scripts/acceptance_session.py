@@ -9,8 +9,9 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[3]
+BRIDGE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BRIDGE))
 from scripts.acceptance_report import report
 
 
@@ -30,7 +31,7 @@ def main():
     directory.mkdir(parents=True, mode=0o700)
     (ROOT / '.local/acceptance/latest').write_text(str(directory) + '\n')
     ready, capture = directory / 'ready', directory / 'events.jsonl'
-    observer = subprocess.Popen([sys.executable, 'scripts/mqtt_observer.py', '--output', str(capture),
+    observer = subprocess.Popen([sys.executable, str(BRIDGE / 'scripts/mqtt_observer.py'), '--output', str(capture),
                                  '--ready-file', str(ready), '--seconds', '1800'], env=env,
                                 start_new_session=True)
     bridge = None
@@ -43,7 +44,7 @@ def main():
         print('\n請先保持門關閉。輸入 BLE key 後，等 ble_scanning 出現再開始。', flush=True)
         print('做 10 次「開門 → 等至少 5 秒 → 關門 → 等至少 5 秒」。', flush=True)
         print('每一步應看到 received 與 mqtt_ack；完成後等 5 秒，再按 Ctrl+C 產生報告。\n', flush=True)
-        bridge = subprocess.Popen([sys.executable, 'mqtt_bridge.py'], env=env)
+        bridge = subprocess.Popen([sys.executable, str(BRIDGE / 'mqtt_bridge.py')], env=env)
         while bridge.poll() is None:
             if observer.poll() is not None:
                 raise RuntimeError('Observer stopped; restart the acceptance session')
