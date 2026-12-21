@@ -1,0 +1,33 @@
+name: Claim Phase 0 issue
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Ready cloud issue number
+        required: true
+        type: number
+      agent:
+        description: Worker
+        required: true
+        type: choice
+        options: [dot, codex, claude, grok]
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: claim-${{ inputs.issue }}
+  cancel-in-progress: false
+jobs:
+  claim:
+    if: github.actor == 'yoooche' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/agent.py claim "$ISSUE" "$WORKER"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          WORKER: ${{ inputs.agent }}

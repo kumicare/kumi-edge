@@ -1,5 +1,7 @@
 # Kumi Edge
 
+雲端接手先讀 [AGENTS.md](AGENTS.md) → [Phase 0 路線圖](docs/ROADMAP.md) → [認領流程](docs/DEVELOPMENT.md) → [測試與實機驗收](docs/TESTING.md)。未取得自己的 Issue 與工作階段前請勿開發。
+
 目前使用 [ESP-IDF C++ 韌體](firmware/ble_probe/src/main.cpp)驗證 ESP32 和 ESP32-S3 能否同時接收小米門磁廣播。兩板共用原始碼，各自編譯。測試韌體只掃描，不解密或推播。
 
 ## 重新接上兩塊板子

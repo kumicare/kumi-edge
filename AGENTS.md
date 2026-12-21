@@ -1,18 +1,12 @@
 # Kumi Edge agent guide
 
-## Reading order
+## Start here, including cloud workers
 
-1. [Project context](docs/PROJECT_CONTEXT.md): status and ownership.
-2. [Architecture](docs/ARCHITECTURE.md): boundaries and decisions.
-3. [Acceptance](docs/ACCEPTANCE.md): verified evidence and incomplete checks.
-4. [Spring Boot handoff](docs/SPRING_BOOT_HANDOFF.md): next tasks.
+Read [Phase 0](docs/ROADMAP.md), [decisions](docs/DECISIONS.md), [claim protocol](docs/DEVELOPMENT.md) and [checks](docs/TESTING.md). The [queue](https://github.com/kumicare/kumi-edge/issues?q=is%3Aopen+label%3Astate%3Aready+label%3Acloud) is authoritative. No sibling checkout or private workspace is needed. Historical [project context](docs/PROJECT_CONTEXT.md), [architecture](docs/ARCHITECTURE.md), [acceptance](docs/ACCEPTANCE.md) and [backend notes](docs/SPRING_BOOT_HANDOFF.md) are evidence, not authorization to deploy.
 
-## Current milestone
+Claim exactly one ready cloud issue before edits. Wait for your own confirmed session and branch. Stop on conflict. Push small Conventional Commits (e.g. feat: add reconnect backoff), open a draft PR and checkpoint progress in the issue. Human merge only. Never flash, access live services, provision secrets, send messages or modify sibling repos from a cloud task.
 
-Current milestone: validate the passive ESP32 + ESP32-S3 probe in docs/ACCEPTANCE.md. Backend ingestion remains in ../kumi-center.
-Preserve the remaining physical M3 acceptance limits. Reception, bindkey extraction, AES-CCM and one real
-OPEN/CLOSED cycle are experimentally validated. Ten-cycle and long-duration CLOSED reliability
-remain incomplete.
+Phase 0 targets ESP32 and ESP32-S3 on Wi-Fi, authenticated MQTT to Hostinger kumi-center and private LINE receipt. Existing firmware is a passive probe. Historical Mac evidence does not validate these builds. Use bounded C++ components, explicit ownership, RAII, injected hardware adapters and nonblocking callbacks. Follow .clang-format. Never assume PSRAM. Keep synthetic tests independent of devices.
 
 ## Implementation and secrets
 
@@ -23,7 +17,7 @@ or raw advertisements. Never commit bindkeys, Xiaomi tokens, passwords, private 
 
 ## Architecture and safety
 
-Future backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-brain-sql;
+The deployed backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-brain-sql;
 existing Hermes/LINE integration belongs to ../kumi-tools. Sensor -> MQTT -> deterministic backend
 rules -> LINE. No direct bridge-to-LINE, no Hermes/LLM final safety decisions. This is auxiliary
 care, never a replacement for human care or emergency response. Missing events do not imply safety.
@@ -37,11 +31,10 @@ pending state to make acceptance pass. Never count synthetic events as physical 
 Test artifacts/credentials stay in ignored .local/. After transport changes, run:
 
 ```sh
-(cd legacy/python-bridge && ../../.venv/bin/python -m unittest discover -s tests -v)
+bash scripts/check.sh
 ```
 
 ## File organization
 
 Early scanner tools live in legacy/python-bridge/tools/ble/. The local-only third-party extractor is
-tools/xiaomi-token-extractor/ (ignored). Keep four core docs; update existing sections instead of
-adding duplicate recap/decision/roadmap documents.
+tools/xiaomi-token-extractor/ (ignored). Update the existing Phase 0 guides rather than creating duplicate roadmaps.

@@ -68,15 +68,18 @@ def validate_owner(item, owner):
 def claim(n, agent):
     item = api(f"issues/{n}")
     eligible(item)
-    require("state:ready" in labels(item), "Not ready")
+    require("state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == 1,
+            "Not a ready Phase 0 issue")
     require(field(item["body"], "Scope"), "Missing scope")
-    if "workflow-test" not in labels(item):
-        require(unblocked(item), "Dependencies incomplete")
+    require(unblocked(item), "Dependencies incomplete")
     sha = api("git/ref/heads/main")["object"]["sha"]
     owner = f"{agent}-{uuid.uuid4()}"
     # Atomic create, never update. Even two callers reading Ready cannot both win.
     branch = f"agent/{n}"
-    api("git/refs", {"ref": "refs/heads/" + branch, "sha": sha})
+    try:
+        api("git/refs", {"ref": "refs/heads/" + branch, "sha": sha})
+    except subprocess.CalledProcessError:
+        raise SystemExit("Reservation failed. Stop and inspect the issue and remote branch.") from None
     print("Reserved", branch, owner, flush=True)
     item = api(f"issues/{n}")
     eligible(item)
@@ -100,7 +103,7 @@ def check():
     match = re.fullmatch(r"agent/([1-9][0-9]*)", pr["head"]["ref"])
     require(match and pr["head"]["repo"]["full_name"] == REPO, "Use claimed branch")
     n = int(match[1])
-    body = pr["body"].replace("\r", "")
+    body = (pr["body"] or "").replace("\r", "")
     require(re.findall(r"(?im)^closes #(\d+)\s*$", body) == [str(n)], "Link the claimed issue")
     item = api(f"issues/{n}")
     validate_owner(item, field(body, "Owner"))
@@ -114,11 +117,16 @@ def check():
 
 def maintain():
     cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
-    for item in api("issues?milestone=1&state=open&per_page=100"):
+    for item in api("issues?milestone=1&state=all&per_page=100"):
         tags = labels(item)
         if "pull_request" in item or "workflow-test" in tags:
             continue
         path = f'issues/{item["number"]}/labels'
+        if item["state"] == "closed":
+            if item.get("state_reason") == "completed" and "state:done" not in tags:
+                done = {t for t in tags if not t.startswith("state:") and t != "stale"}
+                api(path, {"labels": sorted(done | {"state:done"})}, "PUT")
+            continue
         if "state:backlog" in tags and "cloud" in tags and unblocked(item):
             eligible(item)
             api(path, {"labels": sorted((tags - {"state:backlog"}) | {"state:ready"})}, "PUT")
