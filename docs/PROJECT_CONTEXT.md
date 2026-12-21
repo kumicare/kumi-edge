@@ -1,6 +1,6 @@
 # 專案狀態與下一步
 
-更新：2026-10-02。這份文件是進度與 repo 分工的單一入口；架構見 [ARCHITECTURE.md](ARCHITECTURE.md)，測試證據見
+更新：2026-12-20。這份文件是進度與 repo 分工的單一入口；架構見 [ARCHITECTURE.md](ARCHITECTURE.md)，測試證據見
 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ## 目前成果
@@ -9,7 +9,7 @@ AI 智慧居家長照監控系統，以被動感測輔助家人照護。已打�
 
 `Xiaomi MCCGQ02HL → Mac BLE bridge → TLS MQTT → VPS Mosquitto → 唯讀觀測端`
 
-- BLE 接收、bindkey、AES-CCM 解密已驗證；原始 decrypt_xiaomi.py 保留。
+- BLE 接收、bindkey、AES-CCM 解密已驗證；原始 legacy/python-bridge/decrypt_xiaomi.py 保留。
 - 真實 OPEN／CLOSED 各一筆通過，訂閱內容與 ACK 一致，序號 1／2，無重複； 最大 bridge-to-subscriber 延遲 0.163198 秒。使用者選擇先停在這裡。
 - **10 次循環及長時間可靠度尚未完成**；單次 CLOSED 成功不代表全面可靠。
 - 20 項自動測試通過；真實 broker 的 TLS／ACL、QoS 1、非 retained、 同 eventId 重送及 12 秒網路中斷後重連測試通過。
@@ -17,7 +17,7 @@ AI 智慧居家長照監控系統，以被動感測輔助家人照護。已打�
 - Spring Boot、照護事件持久化與 LINE 通知第一版已在獨立的 `../kumi-center` 實作。
   自動化測試、VPS 部署與真實 OPEN/CLOSED → LINE 實收驗收已通過。
 
-目前資料夾尚未初始化 Git；未 commit、push 或轉移 GitHub repo。建議日後統一 到 kumicare org 並維持 repo 分工，搬移仍是未執行的獨立工作。
+2026-12-20：GitHub 與本機已改名為 `kumicare/kumi-edge`。[ESP32-S3 門磁計畫](ARCHITECTURE.md#door-plan)採 ESP-IDF C++ 雙接收。ESP32 與 ESP32-S3 已[實測收到相同廣播](ACCEPTANCE.md#dual-ble)，未解密，尚未接入 MQTT。保留 Python 參考實作及既有 VPS 部署路徑。
 
 ## 攝像頭 ETL 實驗（2026-10-02）
 
@@ -46,7 +46,7 @@ context prompt；只記錄私密設定位置，不能附憑證或家庭影像。
 
 | 範圍                                        | 位置／狀態                                                   |
 | ------------------------------------------- | ------------------------------------------------------------ |
-| BLE bridge、MQTT 部署與驗收                 | 本專案 kumi-care                                             |
+| BLE bridge、MQTT 部署與驗收                 | 本專案 kumi-edge                                             |
 | 現有 Hostinger／Hermes／LINE 運維脈絡       | ../kumi-tutor                                             |
 | Hermes plugin、既有 LINE patches            | ../kumi-tools                                                |
 | Supabase PostgreSQL migrations 與 SQL tests | ../kumi-brain-sql                                            |

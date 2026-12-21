@@ -1,0 +1,58 @@
+name: Edge CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency:
+  group: edge-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r legacy/python-bridge/requirements.txt -r tests/requirements.txt
+      - run: bash scripts/check.sh
+      - name: Scan tracked files for secrets
+        run: docker run --rm -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /src --redact --no-banner
+  firmware:
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32s3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install platformio==6.2.0
+      - name: Build probe and check 1 MiB app partition
+        run: |
+          pio run -d firmware/ble_probe -e ${{ matrix.board }}
+          test "$(stat -c %s firmware/ble_probe/.pio/build/${{ matrix.board }}/firmware.bin)" -le 1048576
+  ownership:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/agent.py check
+        env:
+          GH_TOKEN: ${{ github.token }}

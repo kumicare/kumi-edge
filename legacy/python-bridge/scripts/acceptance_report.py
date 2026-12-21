@@ -59,7 +59,7 @@ def report(capture, bridge_log, cycles=10):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('capture')
-    parser.add_argument('--bridge-log', default='.local/bridge.log')
+    parser.add_argument('--bridge-log', default=Path(__file__).resolve().parents[3] / '.local/bridge.log')
     parser.add_argument('--cycles', type=int, default=10)
     args = parser.parse_args()
     result = report(args.capture, args.bridge_log, args.cycles)

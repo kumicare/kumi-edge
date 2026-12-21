@@ -42,11 +42,11 @@ CA 重簽 DNS SAN `kumi.kumiland.cloud` 的 leaf，保留權限，重啟 broker�
 
 最初 CA 缺少 keyUsage 的問題已修復；目前 install.sh 已包含必要欄位。 一次性修復腳本已移出維護目錄，保存在本機 `.local/archive/`；不需再次執行。
 
-外部驗證從本機 kumi-care 執行：
+外部驗證從本機 kumi-edge 執行：
 
 ```sh
-.venv/bin/python scripts/check_mqtt_external.py
-.venv/bin/python scripts/verify_transport.py
+.venv/bin/python legacy/python-bridge/scripts/check_mqtt_external.py
+.venv/bin/python legacy/python-bridge/scripts/verify_transport.py
 ```
 
 第二個指令會發送明確標示的 synthetic events，勿和實體循環驗收同時執行。

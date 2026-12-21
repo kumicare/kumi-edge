@@ -16,7 +16,7 @@ see kumi-center/docs/ACCEPTANCE.md for evidence and remaining reliability limits
 | Subscription          | `care/v1/home/main/device/+/event`                                           |
 | QoS                   | Subscribe QoS 1; current publisher QoS 1                                     |
 | Retain                | false for events                                                             |
-| Contract              | `contracts/sensor-event-v1.schema.json`, `event_contract.py`                 |
+| Contract              | `contracts/sensor-event-v1.schema.json`, `legacy/python-bridge/event_contract.py`                 |
 | Test observer         | Separate care-observer account; exact front-door read permission, no publish |
 
 Example (synthetic, not a real care observation):
@@ -113,7 +113,7 @@ cannot capture new BLE advertisements.
 
 ### Camera ETL follow-up (experimental; not part of M4/M5)
 
-- **Scope:** kumi-care go2rtc adapter and `scripts/camera_vps_probe.py` only. No
+- **Scope:** kumi-edge go2rtc adapter and `scripts/camera_vps_probe.py` only. No
   recognition, identity or LINE rules until the transport limits in
   [ACCEPTANCE.md](ACCEPTANCE.md) are measured.
 - **Next measurements:** timed physical scene change, network-loss and Mac-restart
