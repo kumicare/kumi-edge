@@ -1,0 +1,6 @@
+# Name,Type,SubType,Offset,Size,Flags
+# nvs and kumi_outbox hold saved data. Moving or resizing one of them loses it.
+nvs,data,nvs,0x9000,0x6000,
+phy_init,data,phy,0xf000,0x1000,
+factory,app,factory,0x10000,2M,
+kumi_outbox,data,0x40,0x210000,128K,

@@ -70,9 +70,37 @@ jobs:
           BOARD: ${{ matrix.board }}
           APP: ${{ matrix.app }}
         run: bash scripts/build_ci.sh "$BOARD" "$APP"
+  # The app for the boards. It has a 2 MiB partition, so build_ci.sh does not cover it.
+  receiver:
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32s3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BOARD: ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install "platformio==${PIO_VERSION}"
+      - name: Cache PlatformIO platforms and packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/platforms
+            ~/.platformio/packages
+          key: platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-${{ hashFiles('firmware/ble_probe/platformio.ini') }}
+      - run: pio run -d firmware/edge_receiver -e "$BOARD"
+      - name: Check size, partitions and content
+        run: python3 tests/integration/check_build.py "$BOARD" "firmware/edge_receiver/.pio/build/$BOARD"
   # Required status names. Passes only if every build of both boards succeeded.
   firmware:
-    needs: [apps, build]
+    needs: [apps, build, receiver]
     if: always()
     strategy:
       fail-fast: false
@@ -85,10 +113,12 @@ jobs:
         env:
           APPS: ${{ needs.apps.result }}
           BUILD: ${{ needs.build.result }}
+          RECEIVER: ${{ needs.receiver.result }}
         run: |
-          echo "apps=$APPS build=$BUILD"
+          echo "apps=$APPS build=$BUILD receiver=$RECEIVER"
           test "$APPS" = success
           test "$BUILD" = success
+          test "$RECEIVER" = success
   ownership:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
