@@ -96,7 +96,7 @@ class ReconciliationFixtures(unittest.TestCase):
         late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
         open_obs, closed_obs = late["observations"][0], late["observations"][1]
         check = observation_validator()
-        for gap in (199, 200, 201):
+        for gap in (199, 200, 201, 250, 500, 1000):
             with self.subTest(gap=gap):
                 newer = copy.deepcopy(open_obs)
                 older = copy.deepcopy(closed_obs)
@@ -112,17 +112,33 @@ class ReconciliationFixtures(unittest.TestCase):
 
     def test_unsynced_rollback_is_ambiguous(self):
         late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
-        newer = copy.deepcopy(late["observations"][0])
-        older = copy.deepcopy(late["observations"][1])
-        newer["frameEvidence"]["sensorExtendedCounter"] = 279
-        newer["frameEvidence"]["sensorFrameCounter"] = 279 % 256
-        for observation in (newer, older):
-            observation["clockQuality"] = "UNSYNCED"
-            observation["observedAt"] = None
-        result = reconcile([newer, older])
-        self.assertEqual(result["status"], "AMBIGUOUS")
-        self.assertIsNone(result["currentState"])
-        self.assertEqual(result["logicalTransitionCount"], 0)
+        check = observation_validator()
+        for gap in (200, 201, 250, 500, 1000):
+            with self.subTest(gap=gap):
+                newer = copy.deepcopy(late["observations"][0])
+                older = copy.deepcopy(late["observations"][1])
+                newer["frameEvidence"]["sensorExtendedCounter"] = 79 + gap
+                newer["frameEvidence"]["sensorFrameCounter"] = (79 + gap) % 256
+                for observation in (newer, older):
+                    observation["clockQuality"] = "UNSYNCED"
+                    observation["observedAt"] = None
+                    check.validate(observation)
+                result = reconcile([newer, older])
+                self.assertEqual(result["status"], "AMBIGUOUS")
+                self.assertIsNone(result["currentState"])
+                self.assertEqual(result["logicalTransitionCount"], 0)
+
+    def test_genuine_reset_requires_corroborated_epoch_evidence(self):
+        reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
+        result = reconcile(reset["observations"])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["currentState"], "OPEN")
+        self.assertEqual(result["logicalTransitionCount"], 3)
+        self.assertEqual(result["transitionTypes"], ["CLOSED", "OPEN", "OPEN"])
+        self.assertEqual(
+            result["gatewayCoverage"]["front-door:1:OPEN:1"],
+            ["gateway-a"],
+        )
 
     def test_unsynced_reset_is_ambiguous(self):
         reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
@@ -133,6 +149,7 @@ class ReconciliationFixtures(unittest.TestCase):
         result = reconcile(observations)
         self.assertEqual(result["status"], "AMBIGUOUS")
         self.assertIsNone(result["currentState"])
+        self.assertEqual(result["logicalTransitionCount"], 0)
 
     def test_mixed_device_ids_are_rejected(self):
         both = next(item for _, item in iter_fixtures() if item["name"] == "both")
@@ -179,6 +196,28 @@ class ReconciliationFixtures(unittest.TestCase):
                 "front-door:0:OPEN:5": ["gateway-b"],
                 "front-door:0:CLOSED:301": ["gateway-a"],
                 "front-door:1:OPEN:5": ["gateway-a"],
+            },
+        )
+
+        open_a = copy.deepcopy(first_open)
+        open_a["gatewayId"] = "gateway-a"
+        open_a["bootId"] = closed["bootId"]
+        open_a["observationId"] = "00000000-0000-4000-8000-00000000a201"
+        closed_a = copy.deepcopy(closed)
+        closed_a["observationId"] = "00000000-0000-4000-8000-00000000a202"
+        open_b = copy.deepcopy(later_open)
+        open_b["gatewayId"] = "gateway-b"
+        open_b["bootId"] = "00000000-0000-4000-8000-00000000b0b1"
+        open_b["observationId"] = "00000000-0000-4000-8000-00000000b203"
+        result = reconcile([open_a, closed_a, open_b])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["logicalTransitionCount"], 3)
+        self.assertEqual(
+            result["gatewayCoverage"],
+            {
+                "front-door:0:OPEN:5": ["gateway-a"],
+                "front-door:0:CLOSED:301": ["gateway-a"],
+                "front-door:1:OPEN:5": ["gateway-b"],
             },
         )
 
