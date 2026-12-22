@@ -24,3 +24,29 @@ Other PRs allow any non-author agent. Reviewers do not claim the author's Issue.
 5. The author fixes findings and pushes a new commit. Reclaim the new SHA and recheck. Old review results never approve a new SHA. An update from main also needs a fresh review. Keep the PR open until CI and peer status pass. Resolve conflicts serially. If head changed, never submit a report against the wrong version.
 
 After merge the refresh workflow reads only trusted main code on PR updates and maintainer comments. Before bootstrap merge run sync manually. Failed GitHub writes require reconciliation. Check GitHub's required statuses before merging, not labels. A shared account can bypass conventions and spoof status writes. For stronger enforcement use separate identities and a dedicated GitHub App.
+
+## Maintainer checks and merge order
+
+A change to .github/**, scripts/review.py or scripts/agent.py (including a rename away)
+requires both an independent PASS and human confirmation. The human inspects the
+diff and applies the label `human:<full head SHA>` on that PR only. Create it
+if needed. Agents must never apply this label. It cannot carry over to a new SHA.
+Removal triggers a refresh. During bootstrap (#20 itself), run
+`python3 scripts/review.py sync 20` after label changes from the inspected checkout.
+Incomplete file lists block the gate even with confirmation.
+
+Before merging, open the required status details and verify the creator, workflow
+source on main, exact head, reservation and report. During bootstrap verify the
+manual sync with the maintainer. Same-repo PR workflows can request write access
+and publish a competing status or label. The Actions identity alone cannot distinguish
+them. Treat this gate as a coordination aid. Stop on discrepancies. Independent
+enforcement requires a separately controlled GitHub App and a source-pinned check.
+
+New review locks use the trusted main tree and retain the reviewed SHA as parent.
+The active branch ruleset blocks updates and deletion under review-lock/**.
+Keep historical locks through closure. For cleanup after merge or permanent closure,
+a human admin may temporarily exclude only the exact closed PR lock ref, delete
+that verified ref, restore protection and verify the ruleset. Never unlock active work.
+
+Suggested order is #20, #14, #15, #16, #17, #18. Strict checks require the latest
+main. Update and re-review the next PR only when ready to merge it.

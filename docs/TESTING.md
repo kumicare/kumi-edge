@@ -25,3 +25,8 @@ The offline suite covers native AD parsing, legacy bridge, comparison logic, coo
 ## Component builds
 
 Run `bash scripts/build_ci.sh esp32` and `bash scripts/build_ci.sh esp32s3`. Each component must supply a tests/NAME/idf_app PlatformIO build with the same two target names. The header-only connectivity module uses tests/ci_connectivity until it has its own harness. These are compile checks, not on-device tests. See [review policy](REVIEW.md).
+
+The connectivity harness in tests/ci_connectivity is conditional on
+firmware/components/connectivity from #15. On #20 alone the firmware matrix
+builds the probe only. Verify both harness builds on the combined revision
+before treating connectivity as compiled.

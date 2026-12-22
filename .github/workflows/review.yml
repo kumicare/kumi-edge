@@ -1,7 +1,7 @@
 name: Refresh peer verdict
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled, unlabeled]
   issue_comment:
     types: [created, edited, deleted]
 permissions:
@@ -14,7 +14,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
-    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && github.event.comment.user.login == 'yoooche')
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+       (!github.event.label || startsWith(github.event.label.name, 'human:'))) ||
+      (github.event.issue.pull_request && github.event.comment.user.login == 'yoooche')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

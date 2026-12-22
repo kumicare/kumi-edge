@@ -55,7 +55,10 @@ def claim(n, agent):
     require(allowed(n, author, agent), "Self-review or different assigned reviewer")
     sha = pr["head"]["sha"]
     session = f"{agent}-{uuid.uuid4()}"
-    tree = api(f"git/commits/{sha}")["tree"]["sha"]
+    # A branch creation must never install workflows from the reviewed tree.
+    require(pr["base"]["ref"] == "main" and pr["base"]["repo"]["full_name"] == REPO,
+            "Expected trusted main base")
+    tree = api("git/commits/" + pr["base"]["sha"])["tree"]["sha"]
     commit = api("git/commits", dict(message=f"review #{n} {session}", tree=tree, parents=[sha]))
     try:
         api("git/refs", dict(ref="refs/" + lock_path(n, sha), sha=commit["sha"]))
@@ -82,6 +85,18 @@ def verdict(comments, session, sha):
     return result
 
 
+def maintainer_gate(n, pr):
+    files = api(f"pulls/{n}/files?per_page=100")
+    if len(files) != pr["changed_files"]:
+        return "Incomplete file list"
+    paths = {f[key] for f in files for key in ("filename", "previous_filename") if key in f}
+    protected = any(path.startswith(".github/") or
+                    path in {"scripts/review.py", "scripts/agent.py"} for path in paths)
+    if protected and "human:" + pr["head"]["sha"] not in labels(pr):
+        return "Maintainer-only path changed"
+    return None
+
+
 def sync(n):
     pr, author = context(n)
     sha = pr["head"]["sha"]
@@ -98,9 +113,15 @@ def sync(n):
                 break
             page += 1
     state, tag = STATES[verdict(comments, session, sha)]
-    require(context(n)[0]["head"]["sha"] == sha, "Head changed during sync")
+    current = context(n)[0]
+    require(current["head"]["sha"] == sha, "Head changed during sync")
+    reason = maintainer_gate(n, current)
+    if reason:
+        state = "failure"
+        if tag == "passed":
+            tag = "pending"
     api(f"statuses/{sha}", dict(state=state, context=CONTEXT,
-        description=f"PR #{n} / {agent or 'unassigned'} / {tag}",
+        description=reason or f"PR #{n} / {agent or 'unassigned'} / {tag}",
         target_url=pr["html_url"]))
     wanted = {"review:" + tag}
     if agent:
