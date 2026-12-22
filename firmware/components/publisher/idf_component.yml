@@ -1,0 +1,5 @@
+description: Kumi Edge MQTT over TLS publisher
+dependencies:
+  # ESP-IDF 6 no longer ships esp-mqtt. Pinned because the transport depends on
+  # behaviour read from this version's source; see README.md before changing it.
+  espressif/mqtt: "==1.2.0"
