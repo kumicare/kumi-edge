@@ -1,0 +1,6 @@
+config KUMI_PUBLISHER
+    bool
+    default y
+    # MQTT 5 is off by default in esp-mqtt. MQTT 3.1.1 cannot report a denied publish.
+    select MQTT_PROTOCOL_5
+    select MQTT_TRANSPORT_SSL
