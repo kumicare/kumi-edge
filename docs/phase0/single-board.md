@@ -29,13 +29,15 @@ board A first, while board B has no power. Then swap them.
 
 ## 2. Build, back up and flash
 
+Skip this step if the board already runs this build of `edge_receiver` and you have its first backup.
+
 ```sh
 pio run -d firmware/edge_receiver -e esp32
 python3 tests/integration/check_build.py esp32 firmware/edge_receiver/.pio/build/esp32
 ```
 
-Then follow [Back up and flash one board](../../tools/flash/README.md#back-up-and-flash-one-board). Where that guide
-says `firmware/ble_probe`, use `firmware/edge_receiver`. Do the backups of both boards before the first flash, and
+Then follow [Back up and flash one board](../../tools/flash/README.md#back-up-and-flash-one-board). The
+build folder is `firmware/edge_receiver/.pio/build/esp32`. Do the backups of both boards before the first flash, and
 keep them. Afterwards unplug the board and plug it in again.
 
 ## 3. Send the settings
@@ -57,6 +59,10 @@ BOARD_B_MQTT_USERNAME=gateway-b
 python tools/provision/provision.py --board A --dry-run
 python tools/provision/provision.py --board A --port PORT
 ```
+
+If the board ran in `capture_only` before, it may hold up to 16 old door events. It sends them now, so messages about old
+changes can arrive on the phone. That is expected. Wait for `pending=0/16` in step 4 and for these messages before you
+warm up, and do not write them down.
 
 ## 4. Do one run
 
