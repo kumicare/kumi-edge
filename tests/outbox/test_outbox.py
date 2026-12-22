@@ -1,4 +1,5 @@
 """Host fake-flash tests for the bounded durable observation outbox."""
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -48,17 +49,48 @@ class OutboxHostTests(unittest.TestCase):
             if used > 1024:
                 raise AssertionError(f"stack usage {used} exceeds 1024: {line}")
 
+        cls.fixtures_file = Path(cls.temp.name) / "observations.tsv"
+        fixtures_dir = ROOT / "contracts" / "observations" / "fixtures"
+        lines = []
+        for path in sorted(fixtures_dir.glob("*.json")):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for obs in data.get("observations", []):
+                encoded = json.dumps(obs, separators=(",", ":"), ensure_ascii=False)
+                lines.append(f"{obs['observationId']}\t{encoded}")
+        cls.fixtures_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def test_all_observation_fixtures_fit_in_outbox_limit(self):
+        fixtures_dir = ROOT / "contracts" / "observations" / "fixtures"
+        paths = sorted(fixtures_dir.glob("*.json"))
+        self.assertTrue(paths, "expected observation fixtures")
+        lengths = []
+        for path in paths:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for obs in data.get("observations", []):
+                encoded = json.dumps(obs, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                lengths.append(len(encoded))
+                self.assertLessEqual(
+                    len(encoded), 960,
+                    f"{path.name} observation {obs.get('observationId')} is {len(encoded)} bytes",
+                )
+        self.assertTrue(lengths)
+        self.assertGreater(min(lengths), 512)
+
     def test_fake_flash_outbox_suite(self):
-        completed = subprocess.run([str(self.binary)], check=False, capture_output=True, text=True)
+        completed = subprocess.run(
+            [str(self.binary), str(self.fixtures_file)],
+            check=False, capture_output=True, text=True,
+        )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
     def test_sanitized_fake_flash_outbox_suite(self):
         completed = subprocess.run(
-            [str(self.sanitized)], check=False, capture_output=True, text=True,
+            [str(self.sanitized), str(self.fixtures_file)],
+            check=False, capture_output=True, text=True,
             env={**dict(**__import__("os").environ), "ASAN_OPTIONS": "detect_leaks=0"},
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
