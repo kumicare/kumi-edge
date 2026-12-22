@@ -11,6 +11,8 @@ permissions:
 concurrency:
   group: edge-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+env:
+  PIO_VERSION: '6.2.0'
 jobs:
   offline:
     runs-on: ubuntu-24.04
@@ -40,8 +42,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install platformio==6.2.0
+      - run: pip install "platformio==${PIO_VERSION}"
+      - name: Cache PlatformIO platforms and packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/platforms
+            ~/.platformio/packages
+            ~/.platformio/.cache
+          key: platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-${{ hashFiles('firmware/**/platformio.ini', 'tests/**/platformio.ini') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-
       - name: Compile probe and module harnesses, enforce app size
+        env:
+          CI_BUILD_JOBS: '2'
         run: bash scripts/build_ci.sh ${{ matrix.board }}
   ownership:
     if: github.event_name == 'pull_request'

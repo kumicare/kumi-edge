@@ -30,3 +30,27 @@ The connectivity harness in tests/ci_connectivity is conditional on
 firmware/components/connectivity from #15. On #20 alone the firmware matrix
 builds the probe only. Verify both harness builds on the combined revision
 before treating connectivity as compiled.
+
+## Edge CI caching and parallelism
+
+Edge CI caches `~/.platformio/platforms`, `~/.platformio/packages`, and
+`~/.platformio/.cache` per board (`esp32` and `esp32s3`). The cache key covers
+`runner.os`, the board name, the pinned `PIO_VERSION`, and a hash of all
+`platformio.ini` files under `firmware/` and `tests/`. Build outputs
+(`.pio/build`), virtualenvs, and credentials are never cached, so every run
+compiles every app from scratch and enforces the 1 MiB binary limit and
+missing-harness check. A cache miss builds cleanly from zero.
+
+Cache scoping follows GitHub Actions defaults: pushes to `main` write the
+canonical cache for `refs/heads/main`; pull requests can read `main`'s cache
+(and their own PR ref) and write only to their own PR ref, so PRs cannot
+poison `main`.
+
+Apps stay inside the existing `firmware (esp32)` and `firmware (esp32s3)` jobs
+instead of splitting into per-app matrix jobs. Keeping one job per board avoids
+restoring the multi-gigabyte PlatformIO cache 10–12 times, avoids runner queue
+pressure, and preserves the exact required status names without aggregator
+jobs. `scripts/build_ci.sh` builds `firmware/ble_probe` first to safely
+populate or verify shared packages, then builds the remaining discovered apps
+in batches controlled by `CI_BUILD_JOBS` (default `1` locally, `2` in CI on
+the GitHub runner). No app list is hard-coded.
