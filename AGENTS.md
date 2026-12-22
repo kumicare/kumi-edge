@@ -38,3 +38,7 @@ bash scripts/check.sh
 
 Early scanner tools live in legacy/python-bridge/tools/ble/. The local-only third-party extractor is
 tools/xiaomi-token-extractor/ (ignored). Update the existing Phase 0 guides rather than creating duplicate roadmaps.
+
+## Peer review
+
+Read [docs/REVIEW.md](docs/REVIEW.md) before claiming a review. Review ownership is distinct from implementation. Do not edit the reviewed branch.
