@@ -49,7 +49,7 @@ context prompt；只記錄私密設定位置，不能附憑證或家庭影像。
 | BLE bridge、MQTT 部署與驗收                 | 本專案 kumi-edge                                             |
 | 現有 Hostinger／Hermes／LINE 運維脈絡       | ../kumi-tutor                                             |
 | Hermes plugin、既有 LINE patches            | ../kumi-tools                                                |
-| Supabase PostgreSQL migrations 與 SQL tests | ../kumi-brain-sql                                            |
+| Supabase PostgreSQL migrations 與 SQL tests | ../kumi-center/sql（原 kumi-brain-sql，已封存）              |
 | 現有應用 API                                | ../kumi-app，TypeScript；不是預計的 Spring Boot care backend |
 | 舊 GCP／Terraform                           | ../kumi-infra，歷史參考                                      |
 
