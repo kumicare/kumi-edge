@@ -90,22 +90,59 @@ class Client:
         return self.granted[mid]
 
 
-@skipUnless(IMAGE, 'Broker tests need Docker: set KUMI_MOSQUITTO_IMAGE to a local Mosquitto image')
-class Broker(TestCase):
-    def setUp(self):
+class BrokerFiles(TestCase):
+    """A generated broker directory with certificates, and a TLS probe."""
+
+    def prepare_root(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         make_root(self.root)
-        (self.root / 'config/mosquitto.conf').write_text((DEPLOY / 'mosquitto.conf').read_text())
         (self.root / '.env').write_text(f'MOSQUITTO_IMAGE={IMAGE}\n')
+        self.make_certificates()
+
+    def make_certificates(self):
+        def openssl(*args):
+            subprocess.run(['openssl', *args], check=True, capture_output=True, cwd=self.root)
+        self.openssl = openssl
+        openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Test CA',
+                '-addext', 'keyUsage=critical,keyCertSign', '-keyout', 'ca/ca.key', '-out', 'ca/ca.crt')
+        openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=test',
+                '-keyout', 'certs/server.key', '-out', 'ca/server.csr')
+        (self.root / 'ca/server.ext').write_text(
+            f'subjectAltName=DNS:{account.HOST},IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n'
+            'keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n'
+            'authorityKeyIdentifier=keyid\n')
+        self.sign_server_certificate()
+
+    def sign_server_certificate(self):
+        """The renewal command of README.md."""
+        self.openssl('x509', '-req', '-in', 'ca/server.csr', '-CA', 'ca/ca.crt', '-CAkey', 'ca/ca.key',
+                     '-CAcreateserial', '-days', '2', '-sha256', '-extfile', 'ca/server.ext',
+                     '-out', 'certs/server.crt')
+
+    def listening(self, port=None):
+        try:
+            with socket.create_connection(('127.0.0.1', port or self.port), 1) as sock, \
+                    ssl.create_default_context(cafile=str(self.root / 'ca/ca.crt')).wrap_socket(
+                        sock, server_hostname='127.0.0.1') as tls:
+                self.certificate = hashlib.sha256(tls.getpeercert(True)).hexdigest()
+                return True
+        except OSError:
+            return False
+
+
+@skipUnless(IMAGE, 'Broker tests need Docker: set KUMI_MOSQUITTO_IMAGE to a local Mosquitto image')
+class Broker(BrokerFiles):
+    def setUp(self):
+        self.prepare_root()
+        (self.root / 'config/mosquitto.conf').write_text((DEPLOY / 'mosquitto.conf').read_text())
         # Stands in for the retired Mac publisher, to prove the rollback read rule.
         acl = self.root / 'config/acl'
         acl.write_text(f'{acl.read_text()}\nuser test-writer\ntopic write {OLD}\n')
         self.writer_password = secrets.token_hex(32)
         with (self.root / 'config/passwords').open('a') as out:
             out.write(f'test-writer:{account.hashed(self.writer_password)}\n')
-        self.make_certificates()
 
         self.container = f'kumi-edge-test-{secrets.token_hex(6)}'
         docker('create', '--pull=never', '--name', self.container, '--user', '1883:1883',
@@ -133,26 +170,6 @@ class Broker(TestCase):
         self.assertTrue(wait_for(lambda: self.listening() and self.listening(self.backend_port)),
                         docker('logs', self.container))
 
-    def make_certificates(self):
-        def openssl(*args):
-            subprocess.run(['openssl', *args], check=True, capture_output=True, cwd=self.root)
-        self.openssl = openssl
-        openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Test CA',
-                '-addext', 'keyUsage=critical,keyCertSign', '-keyout', 'ca/ca.key', '-out', 'ca/ca.crt')
-        openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=test',
-                '-keyout', 'certs/server.key', '-out', 'ca/server.csr')
-        (self.root / 'ca/server.ext').write_text(
-            f'subjectAltName=DNS:{account.HOST},IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n'
-            'keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n'
-            'authorityKeyIdentifier=keyid\n')
-        self.sign_server_certificate()
-
-    def sign_server_certificate(self):
-        """The renewal command of README.md."""
-        self.openssl('x509', '-req', '-in', 'ca/server.csr', '-CA', 'ca/ca.crt', '-CAkey', 'ca/ca.key',
-                     '-CAcreateserial', '-days', '2', '-sha256', '-extfile', 'ca/server.ext',
-                     '-out', 'certs/server.crt')
-
     def copy_files(self):
         """Replaces the files in the container. The VPS uses a directory mount instead."""
         data = io.BytesIO()
@@ -162,16 +179,6 @@ class Broker(TestCase):
                 entry.size, entry.mode, entry.uid, entry.gid = path.stat().st_size, 0o640, 1883, 1883
                 archive.addfile(entry, io.BytesIO(path.read_bytes()))
         docker('cp', '--archive', '-', f'{self.container}:/mosquitto', input=data.getvalue())
-
-    def listening(self, port=None):
-        try:
-            with socket.create_connection(('127.0.0.1', port or self.port), 1) as sock, \
-                    ssl.create_default_context(cafile=str(self.root / 'ca/ca.crt')).wrap_socket(
-                        sock, server_hostname='127.0.0.1') as tls:
-                self.certificate = hashlib.sha256(tls.getpeercert(True)).hexdigest()
-                return True
-        except OSError:
-            return False
 
     def reload(self):
         self.copy_files()
