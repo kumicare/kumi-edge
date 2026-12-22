@@ -273,7 +273,12 @@ def _frame_time(frame):
 def _synced_time(observation):
     if observation.get("clockQuality") != "SYNCED" or not observation.get("observedAt"):
         return None
-    return datetime.fromisoformat(observation["observedAt"].replace("Z", "+00:00"))
+    stamp = observation["observedAt"]
+    if stamp[-1] in "Zz":
+        stamp = stamp[:-1] + "+00:00"
+    if len(stamp) > 10 and stamp[10] in "Tt":
+        stamp = stamp[:10] + "T" + stamp[11:]
+    return datetime.fromisoformat(stamp)
 
 
 def _counter_collision(ordered_frames):

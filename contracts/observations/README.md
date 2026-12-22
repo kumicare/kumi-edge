@@ -65,8 +65,9 @@ Required fields are listed in
 - **Sequence.** Unsigned 32-bit reception counter scoped to
   `(gatewayId, bootId)`. Wrap or reset of this counter is not a sensor event.
 - **Clock quality.** `SYNCED` requires a timezone-qualified `observedAt`.
-  `UNSYNCED` and `UNKNOWN` require `observedAt: null`. `monotonicMs` is
-  comparable only inside one `(gatewayId, bootId)`.
+  UTC `T`/`Z` markers may be upper or lower case. `UNSYNCED` and `UNKNOWN`
+  require `observedAt: null`. `monotonicMs` is comparable only inside one
+  `(gatewayId, bootId)`.
 - **RSSI.** Integer dBm, diagnostic only.
 - **Observation ID.** UUID generated once and persisted before send.
 - **Frame evidence.** SHA-256 digest, authentication flag, 8-bit frame

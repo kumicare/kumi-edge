@@ -45,6 +45,19 @@ class ReconciliationFixtures(unittest.TestCase):
         ):
             self.assertIn(required, seen)
 
+    def test_mixed_case_utc_timestamps_reconcile_like_uppercase(self):
+        both = next(item for _, item in iter_fixtures() if item["name"] == "both")
+        check = observation_validator()
+        upper = copy.deepcopy(both["observations"])
+        mixed = copy.deepcopy(both["observations"])
+        for observation in mixed:
+            observation["observedAt"] = (
+                observation["observedAt"].replace("T", "t").replace("Z", "z")
+            )
+            check.validate(observation)
+        self.assertEqual(reconcile(mixed), reconcile(upper))
+        self.assertEqual(reconcile(mixed)["currentState"], "OPEN")
+
     def test_rssi_and_observation_id_do_not_merge_distinct_frames(self):
         fixtures = {item["name"]: item for _, item in iter_fixtures()}
         both = fixtures["both"]
