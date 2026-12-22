@@ -11,6 +11,8 @@ permissions:
 concurrency:
   group: edge-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+env:
+  PIO_VERSION: '6.2.0'
 jobs:
   offline:
     runs-on: ubuntu-24.04
@@ -26,13 +28,28 @@ jobs:
       - run: bash scripts/check.sh
       - name: Scan tracked files for secrets
         run: docker run --rm -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /src --redact --no-banner
-  firmware:
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          list=$(bash scripts/build_ci.sh --list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+  build:
+    needs: apps
     strategy:
       fail-fast: false
       matrix:
         board: [esp32, esp32s3]
+        app: ${{ fromJSON(needs.apps.outputs.list) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,9 +57,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install platformio==6.2.0
-      - name: Compile probe and module harnesses, enforce app size
-        run: bash scripts/build_ci.sh ${{ matrix.board }}
+      - run: pip install "platformio==${PIO_VERSION}"
+      - name: Cache PlatformIO platforms and packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/platforms
+            ~/.platformio/packages
+          key: platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-${{ hashFiles('firmware/ble_probe/platformio.ini') }}
+      - name: Compile and enforce app size
+        env:
+          BOARD: ${{ matrix.board }}
+          APP: ${{ matrix.app }}
+        run: bash scripts/build_ci.sh "$BOARD" "$APP"
+  # Required status names. Passes only if every build of both boards succeeded.
+  firmware:
+    needs: [apps, build]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32s3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every app build
+        env:
+          APPS: ${{ needs.apps.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "apps=$APPS build=$BUILD"
+          test "$APPS" = success
+          test "$BUILD" = success
   ownership:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

@@ -30,3 +30,19 @@ The connectivity harness in tests/ci_connectivity is conditional on
 firmware/components/connectivity from #15. On #20 alone the firmware matrix
 builds the probe only. Verify both harness builds on the combined revision
 before treating connectivity as compiled.
+
+## Edge CI jobs and cache
+
+The `apps` job lists every app with `scripts/build_ci.sh --list`. The `build`
+job then compiles each app for each board on its own runner, because every app
+compiles ESP-IDF again and that dominates the time. No app list is hard-coded:
+a component without a compile harness fails `apps`.
+
+`firmware (esp32)` and `firmware (esp32s3)` are the required statuses. Each one
+passes only if `apps` and every `build` job of both boards succeeded, so a
+failed, cancelled or skipped build blocks the merge.
+
+`~/.platformio/platforms` and `~/.platformio/packages` are cached per board. The
+key covers `PIO_VERSION` and `firmware/ble_probe/platformio.ini`, so all apps
+must pin the same platform version as the probe. Build output is never cached.
+Pull requests can read the cache of `main` but cannot write to it.
