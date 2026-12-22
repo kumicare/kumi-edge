@@ -68,7 +68,7 @@
       "OPEN"
     ],
     "gatewayCoverage": {
-      "OPEN:10": [
+      "front-door:0:OPEN:10": [
         "gateway-a",
         "gateway-b"
       ]

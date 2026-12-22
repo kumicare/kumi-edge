@@ -5,12 +5,15 @@ Identity rules:
 - frame digest groups receptions of the same authenticated frame.
 - logical transitions follow eventType changes in sensor-counter order.
 - RSSI, clocks, gateway sequence and observationId never merge records.
+- A counter rollback is a reset only with corroborated epoch evidence.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
+from datetime import datetime
 import json
 
+# Detect a possible epoch split. Gap size alone never proves a reset.
 RESET_GAP = 200
 
 
@@ -62,6 +65,13 @@ def reconcile(observations):
             })
 
     unique = list(by_id.values())
+    device_ids = sorted({observation["deviceId"] for observation in unique})
+    if len(device_ids) > 1:
+        conflicts.append({
+            "reason": "MIXED_DEVICE_ID",
+            "deviceIds": device_ids,
+        })
+
     digest_payloads = {}
     for observation in unique:
         digest = observation["frameEvidence"]["digest"]
@@ -144,13 +154,20 @@ def reconcile(observations):
         )
 
     transitions, refreshes = _classify(ordered_frames)
-    late_ids = _late_observation_ids(observations, duplicates, ordered_frames)
+    late_ids = _late_observation_ids(observations, ordered_frames)
     current = transitions[-1]["eventType"] if transitions else None
     coverage = {}
     for transition in transitions:
-        coverage[transition["eventType"] + ":" + str(transition["sensorExtendedCounter"])] = sorted(
-            transition["gatewayIds"]
+        key = (
+            transition["deviceId"]
+            + ":"
+            + str(transition["epoch"])
+            + ":"
+            + transition["eventType"]
+            + ":"
+            + str(transition["sensorExtendedCounter"])
         )
+        coverage[key] = sorted(transition["gatewayIds"])
 
     return {
         "status": "OK",
@@ -175,10 +192,24 @@ def reconcile(observations):
 def _order_frames(frames):
     if not frames:
         return [], None
-    # First-seen order follows unique observation arrival, not counter sort.
-    epochs = [[frames[0]]]
-    max_seen = frames[0]["sensorExtendedCounter"]
-    for frame in frames[1:]:
+    if all(_frame_time(frame) is not None for frame in frames):
+        return _order_synced_frames(frames), None
+
+    by_counter = sorted(frames, key=lambda item: item["sensorExtendedCounter"])
+    for previous, frame in zip(by_counter, by_counter[1:]):
+        if frame["sensorExtendedCounter"] - previous["sensorExtendedCounter"] >= RESET_GAP:
+            return [], {"reason": "UNCORROBORATED_COUNTER_ROLLBACK"}
+    return [dict(frame, epoch=0) for frame in by_counter], None
+
+
+def _order_synced_frames(frames):
+    timed = sorted(
+        frames,
+        key=lambda item: (_frame_time(item), item["sensorExtendedCounter"]),
+    )
+    epochs = [[timed[0]]]
+    max_seen = timed[0]["sensorExtendedCounter"]
+    for frame in timed[1:]:
         counter = frame["sensorExtendedCounter"]
         if max_seen - counter >= RESET_GAP:
             epochs.append([frame])
@@ -190,10 +221,25 @@ def _order_frames(frames):
 
     ordered = []
     for epoch_index, epoch in enumerate(epochs):
-        epoch_sorted = sorted(epoch, key=lambda item: item["sensorExtendedCounter"])
-        for frame in epoch_sorted:
+        for frame in sorted(epoch, key=lambda item: item["sensorExtendedCounter"]):
             ordered.append(dict(frame, epoch=epoch_index))
-    return ordered, None
+    return ordered
+
+
+def _frame_time(frame):
+    times = []
+    for observation in frame["observations"]:
+        stamp = _synced_time(observation)
+        if stamp is None:
+            return None
+        times.append(stamp)
+    return min(times)
+
+
+def _synced_time(observation):
+    if observation.get("clockQuality") != "SYNCED" or not observation.get("observedAt"):
+        return None
+    return datetime.fromisoformat(observation["observedAt"].replace("Z", "+00:00"))
 
 
 def _counter_collision(ordered_frames):
@@ -220,6 +266,7 @@ def _classify(ordered_frames):
         gateway_ids = sorted({item["gatewayId"] for item in frame["observations"]})
         observation_ids = [item["observationId"] for item in frame["observations"]]
         record = {
+            "deviceId": frame["deviceId"],
             "eventType": frame["eventType"],
             "digest": frame["digest"],
             "sensorFrameCounter": frame["sensorFrameCounter"],
@@ -241,7 +288,7 @@ def _classify(ordered_frames):
     return transitions, refreshes
 
 
-def _late_observation_ids(observations, duplicates, ordered_frames):
+def _late_observation_ids(observations, ordered_frames):
     order = {
         frame["digest"]: (frame["epoch"], frame["sensorExtendedCounter"])
         for frame in ordered_frames
@@ -249,12 +296,9 @@ def _late_observation_ids(observations, duplicates, ordered_frames):
     seen_ids = set()
     latest = None
     late = []
-    duplicate_budget = list(duplicates)
     for observation in observations:
         observation_id = observation["observationId"]
         if observation_id in seen_ids:
-            if observation_id in duplicate_budget:
-                duplicate_budget.remove(observation_id)
             continue
         seen_ids.add(observation_id)
         key = order[observation["frameEvidence"]["digest"]]

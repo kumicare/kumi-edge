@@ -97,10 +97,14 @@ reconstructed from those two frames alone. Missing events never imply safety.
 
 - **8-bit wrap.** `sensorFrameCounter` 255 followed by 0 is a wrap when
   `sensorExtendedCounter` continues forward. It is not a reset.
-- **Sensor reset.** A new digest whose extended counter jumps far backwards
-  starts a new sensor epoch. Counters from the previous epoch must not be
-  compared as if they were the same series. The first authenticated frame of
-  the new epoch is a new logical transition even if `eventType` is unchanged.
+- **Sensor reset.** A far-backward extended counter is only a candidate
+  epoch split. Gap size alone is not reset evidence: the same rollback can
+  be a delayed older frame. A reset is accepted only when every involved
+  record is `SYNCED` and the low-counter cluster is strictly later than the
+  high-counter cluster. Otherwise the batch is `AMBIGUOUS` and
+  `currentState` stays null. Counters from different epochs must not be
+  compared as one series. The first authenticated frame of a confirmed new
+  epoch is a new logical transition even if `eventType` is unchanged.
 - **Gateway reboot.** A new `bootId` resets gateway `sequence` only. Sensor
   counters continue to identify the door epoch.
 - **Out of order.** Arrival order is not event order. Reorder by sensor
@@ -117,15 +121,22 @@ The reference model in `tests/observations/reconcile.py` returns:
 | Status | Meaning |
 | --- | --- |
 | `OK` | Records classified; `currentState` is the newest logical transition |
-| `CONFLICT` | Same `observationId` with different payload, or the same digest decoded as two different events |
-| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing |
+| `CONFLICT` | Same `observationId` with different payload, the same digest decoded as two different events, or mixed `deviceId` values in one batch |
+| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing, including an unsynced or uncorroborated counter rollback |
 
 The first valid observation of a transition is enough to form that
 transition. The reconciler does not wait for the other board. A second board
 only supplements coverage.
 
 `CONFLICT` and `AMBIGUOUS` leave `currentState` null. Guessing a merge from
-RSSI or timestamps is forbidden.
+RSSI or a time bucket is forbidden. `SYNCED` `observedAt` may corroborate
+whether a counter rollback is a reset or a delayed older frame. It must not
+merge two different digests into one reception.
+
+Reconcile one logical `deviceId` at a time. A mixed-sensor batch is rejected.
+Gateway coverage is keyed by `deviceId`, epoch, `eventType` and extended
+counter so a later epoch can reuse a counter without erasing earlier
+coverage.
 
 ## Offline identity limits
 
@@ -147,7 +158,8 @@ transition for the household.
 5. **Short counters wrap and reset.** An 8-bit frame counter, a gateway
    sequence, or a boot counter is not a durable unique key. After wrap or
    battery reset, old and new values collide unless the digest and epoch are
-   considered together.
+   considered together. An unsynced counter rollback cannot distinguish reset
+   from delayed replay and must stay `AMBIGUOUS`.
 6. **Replay after reconnect keeps the original payload.** Arrival time at the
    center is not the event time. A late older observation must not become the
    current door state.

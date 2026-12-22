@@ -91,7 +91,7 @@
       "CLOSED"
     ],
     "gatewayCoverage": {
-      "CLOSED:30": [
+      "front-door:0:CLOSED:30": [
         "gateway-a",
         "gateway-b"
       ]

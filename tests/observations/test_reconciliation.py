@@ -92,6 +92,96 @@ class ReconciliationFixtures(unittest.TestCase):
         self.assertEqual(result["status"], "OK")
         self.assertEqual(result["logicalTransitionCount"], 3)
 
+    def test_delayed_replay_gap_boundary_keeps_newer_open(self):
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        open_obs, closed_obs = late["observations"][0], late["observations"][1]
+        check = observation_validator()
+        for gap in (199, 200, 201):
+            with self.subTest(gap=gap):
+                newer = copy.deepcopy(open_obs)
+                older = copy.deepcopy(closed_obs)
+                newer["frameEvidence"]["sensorExtendedCounter"] = 79 + gap
+                newer["frameEvidence"]["sensorFrameCounter"] = (79 + gap) % 256
+                check.validate(newer)
+                check.validate(older)
+                result = reconcile([newer, older])
+                self.assertEqual(result["status"], "OK")
+                self.assertEqual(result["currentState"], "OPEN")
+                self.assertEqual(result["lateCount"], 1)
+                self.assertEqual(result["transitionTypes"], ["CLOSED", "OPEN"])
+
+    def test_unsynced_rollback_is_ambiguous(self):
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        newer = copy.deepcopy(late["observations"][0])
+        older = copy.deepcopy(late["observations"][1])
+        newer["frameEvidence"]["sensorExtendedCounter"] = 279
+        newer["frameEvidence"]["sensorFrameCounter"] = 279 % 256
+        for observation in (newer, older):
+            observation["clockQuality"] = "UNSYNCED"
+            observation["observedAt"] = None
+        result = reconcile([newer, older])
+        self.assertEqual(result["status"], "AMBIGUOUS")
+        self.assertIsNone(result["currentState"])
+        self.assertEqual(result["logicalTransitionCount"], 0)
+
+    def test_unsynced_reset_is_ambiguous(self):
+        reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
+        observations = copy.deepcopy(reset["observations"])
+        for observation in observations:
+            observation["clockQuality"] = "UNKNOWN"
+            observation["observedAt"] = None
+        result = reconcile(observations)
+        self.assertEqual(result["status"], "AMBIGUOUS")
+        self.assertIsNone(result["currentState"])
+
+    def test_mixed_device_ids_are_rejected(self):
+        both = next(item for _, item in iter_fixtures() if item["name"] == "both")
+        left = copy.deepcopy(both["observations"][0])
+        right = copy.deepcopy(both["observations"][1])
+        right["deviceId"] = "back-door"
+        right["frameEvidence"]["digest"] = "cd" * 32
+        right["frameEvidence"]["sensorExtendedCounter"] = 11
+        right["frameEvidence"]["sensorFrameCounter"] = 11
+        result = reconcile([left, right])
+        self.assertEqual(result["status"], "CONFLICT")
+        self.assertIsNone(result["currentState"])
+        self.assertEqual(result["logicalTransitionCount"], 0)
+        self.assertGreaterEqual(result["conflictCount"], 1)
+
+    def test_coverage_keeps_reused_counter_across_confirmed_epochs(self):
+        reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
+        first_open = copy.deepcopy(reset["observations"][1])
+        closed = copy.deepcopy(reset["observations"][0])
+        later_open = copy.deepcopy(reset["observations"][2])
+        first_open["eventType"] = "OPEN"
+        first_open["observedAt"] = "2026-01-01T00:05:00Z"
+        first_open["frameEvidence"]["sensorExtendedCounter"] = 5
+        first_open["frameEvidence"]["sensorFrameCounter"] = 5
+        first_open["frameEvidence"]["digest"] = "11" * 32
+        closed["eventType"] = "CLOSED"
+        closed["observedAt"] = "2026-01-01T00:05:10Z"
+        closed["frameEvidence"]["sensorExtendedCounter"] = 301
+        closed["frameEvidence"]["sensorFrameCounter"] = 301 % 256
+        closed["frameEvidence"]["digest"] = "22" * 32
+        later_open["eventType"] = "OPEN"
+        later_open["observedAt"] = "2026-01-01T00:06:00Z"
+        later_open["frameEvidence"]["sensorExtendedCounter"] = 5
+        later_open["frameEvidence"]["sensorFrameCounter"] = 5
+        later_open["frameEvidence"]["digest"] = "33" * 32
+        result = reconcile([first_open, closed, later_open])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["logicalTransitionCount"], 3)
+        self.assertEqual(result["transitionTypes"], ["OPEN", "CLOSED", "OPEN"])
+        self.assertEqual(result["currentState"], "OPEN")
+        self.assertEqual(
+            result["gatewayCoverage"],
+            {
+                "front-door:0:OPEN:5": ["gateway-b"],
+                "front-door:0:CLOSED:301": ["gateway-a"],
+                "front-door:1:OPEN:5": ["gateway-a"],
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
