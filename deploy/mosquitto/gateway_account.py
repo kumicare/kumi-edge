@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage the MQTT account of one board. Run on the VPS with sudo.
+"""Manage the MQTT account of one board. Run on the VPS with `sudo python3 -I`.
 
     add      create the account, or repair its ACL rule; keeps an existing password
     rotate   replace the password of an existing account
@@ -8,6 +8,7 @@
 
 Passwords go only to root-only files, never to arguments, output or logs.
 The broker is reloaded if it runs and is never started.
+Refuses to run if anybody but root can change this file or the broker directory.
 """
 import argparse
 import base64
@@ -34,6 +35,19 @@ GATEWAY_ID = re.compile(r'gateway-[a-z0-9-]{1,40}')
 
 class Refused(Exception):
     """Nothing was changed."""
+
+
+def trusted(path, owners=(0,)):
+    """One of the owners has the path, root every directory above it, and nobody else may write.
+
+    This also refuses links, because the mode of a link is always 777.
+    """
+    path = Path(os.path.abspath(path))
+    try:
+        places = [(path.lstat(), owners)] + [(parent.lstat(), (0,)) for parent in path.parents]
+    except OSError:
+        return False
+    return all(info.st_uid in allowed and not info.st_mode & 0o022 for info, allowed in places)
 
 
 def topic(gateway):
@@ -282,5 +296,10 @@ def main(argv=None):
 if __name__ == '__main__':
     if os.geteuid() != 0:
         sys.exit('Run with sudo.')
+    # The broker user 1883 has config/, which is read-only in its container.
+    for place, allowed in ((__file__, (0,)), (ROOT / 'admin', (0,)), (ROOT / '.env', (0,)),
+                           (ROOT / 'config', (0, 1883))):
+        if not trusted(place, allowed):
+            sys.exit(f'Refused: {place} is missing, a link, or somebody else can change it.')
     os.umask(0o077)
     sys.exit(main())

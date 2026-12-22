@@ -32,7 +32,7 @@ topic read care/v1/home/main/device/+/event
 
 def documented(name):
     readme = (DEPLOY / 'README.md').read_text()
-    return re.search(rf"<!-- test: {name} -->\n```sh\nbash <<'EOF'\n(.*?)^EOF$", readme, re.S | re.M)[1]
+    return re.search(rf"<!-- test: {name} -->\n```sh\nbash[^\n]* <<'EOF'\n(.*?)^EOF$", readme, re.S | re.M)[1]
 
 
 def without_queue(listing):
@@ -67,9 +67,11 @@ class Migration(BrokerFiles):
                    '--user', '0:0', '--volume', f'{name}:{ROOT}', '--entrypoint', 'sleep', IMAGE, '3600')
             self.addCleanup(docker, 'rm', '--force', '--volumes', container)
         docker('cp', f'{self.root}/.', f'{self.helper}:{ROOT}')
-        self.vps('mkdir -p /home/che/kumi-care-deploy')
-        for file in ('acl', 'mosquitto.conf'):
-            docker('cp', str(DEPLOY / file), f'{self.helper}:/home/che/kumi-care-deploy/')
+        # What the unpack block leaves behind; test_release.py covers that block.
+        self.vps('mkdir -p -m 700 /opt/kumi-care/packages/test')
+        for file in ('acl', 'mosquitto.conf', 'gateway_account.py'):
+            docker('cp', str(DEPLOY / file), f'{self.helper}:/opt/kumi-care/packages/test/')
+        self.vps('chown -R 0:0 /opt/kumi-care/packages')
         self.vps('chown -R 0:0 . && chown -R 1883:1883 config certs data && chmod 640 config/* certs/*')
 
         self.addCleanup(lambda: subprocess.run(['docker', 'rm', '--force', '--volumes', self.container],
@@ -88,7 +90,7 @@ class Migration(BrokerFiles):
 
     def bash(self, script, **environment):
         """Like the operator: the script arrives on standard input."""
-        return subprocess.run(['bash'], input=f'. "$TESTS/vps.sh"\n{script}', text=True,
+        return subprocess.run(['bash', '-s', 'test'], input=f'. "$TESTS/vps.sh"\n{script}', text=True,
                               capture_output=True, env={**self.environment, **environment})
 
     def follow(self, name):

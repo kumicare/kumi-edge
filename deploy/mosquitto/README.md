@@ -11,8 +11,11 @@
 | mosquitto.conf      | 兩個 TLS listener、認證、事件大小與佇列限制           |
 | acl                 | 每塊板子只寫自己的 topic，後端只讀                    |
 | gateway_account.py  | 新增、輪替、撤銷、檢查板子帳號                        |
+| build_release.sh    | 在 Mac 打包要放到 VPS 的檔案，並印出 SHA-256          |
 | install.sh          | 全新 VPS 初次安裝；遇既有資料拒絕覆蓋；不啟動 broker  |
-| prepare-observer.sh | 舊 v1 驗收用的唯讀帳號；v1 停用後不需要               |
+
+其他程式和 `che` 使用同一個帳號，所以 **root 不執行、也不讀取 `/home/che` 內未經核對的檔案**。唯一的例外是
+[下方第 1 步](#既有-vps-換成新帳號)的打包檔：root 先複製，再用 Mac 顯示的 SHA-256 核對自己的副本。
 
 ## 帳號與權限
 
@@ -62,14 +65,19 @@
 
 ## 板子帳號操作
 
-在 VPS 執行。密碼隨機產生，不會出現在參數、輸出或 log。
+在 VPS 的 root shell（`ssh -t kumi`，再 `sudo -i`）執行。密碼隨機產生，不會出現在參數、輸出或 log。
 
 ```sh
-cd /home/che/kumi-care-deploy
-sudo python3 gateway_account.py add gateway-a      # 建立；可重複執行，不改既有密碼
-sudo python3 gateway_account.py rotate gateway-a   # 換密碼；舊密碼立即失效
-sudo python3 gateway_account.py revoke gateway-a   # 刪除帳號、ACL 規則與密碼檔
+cd /opt/kumi-care/mosquitto
+python3 -I gateway_account.py add gateway-a      # 建立；可重複執行，不改既有密碼
+python3 -I gateway_account.py rotate gateway-a   # 換密碼；舊密碼立即失效
+python3 -I gateway_account.py revoke gateway-a   # 刪除帳號、ACL 規則與密碼檔
 ```
+
+- 這份腳本由換帳號的第 2 步或 install.sh 放在這裡。非 root 可以修改它或 broker 目錄時，它會拒絕執行。
+- `-I` 讓 Python 不從目前目錄載入模組，不要省略。
+- 要更新腳本，重做換帳號的第 1 步，再執行
+  `install -m 644 "/opt/kumi-care/packages/$hash/gateway_account.py" /opt/kumi-care/mosquitto/`。
 
 - 只接受 `gateway-` 開頭的 ID，不會改到其他帳號。狀態不明確時拒絕執行，不改檔案。
 - Broker 執行中會重新載入（SIGHUP），只中斷密碼已失效的連線；未執行則不會啟動它。
@@ -79,7 +87,7 @@ sudo python3 gateway_account.py revoke gateway-a   # 刪除帳號、ACL 規則�
 ### 檢查權限
 
 ```sh
-sudo python3 gateway_account.py check gateway-a gateway-b
+python3 -I /opt/kumi-care/mosquitto/gateway_account.py check gateway-a gateway-b
 ```
 
 必須全部 PASS（每塊板子 7 項）。它確認：
@@ -94,13 +102,17 @@ sudo python3 gateway_account.py check gateway-a gateway-b
 
 ### 把密碼放進板子
 
-在 Mac 的 kumi-edge 目錄執行。指令只含檔案路徑，密碼不會進入 shell history。
+在 Mac 的 kumi-edge 目錄執行。指令只含檔案路徑，密碼不會進入 shell history，也不會在 VPS 的 `/home/che`
+留下副本：
 
+<!-- test: password -->
 ```sh
-ssh -t kumi 'sudo install -o che -g che -m 600 /opt/kumi-care/mosquitto/admin/gateway-a.env /home/che/.config/kumi-care/'
-(umask 077; scp kumi:.config/kumi-care/gateway-a.env .local/)
-ssh kumi 'rm .config/kumi-care/gateway-a.env'
+(umask 077; ssh -t kumi 'sudo cat /opt/kumi-care/mosquitto/admin/gateway-a.env' |
+  tr -d '\r' | grep -E '^(MQTT|CARE)_[A-Z_]+=' > .local/gateway-a.env)
+grep -c = .local/gateway-a.env   # 必須是 8
 ```
+
+畫面不會顯示 sudo 的提示，連線後直接輸入 `che` 的密碼再按 Enter。不是 8 就重做一次。
 
 讓設定工具直接讀 `.local/gateway-a.env`。如果工具要求貼上密碼，用剪貼簿，不要打在指令裡：
 
@@ -114,18 +126,64 @@ pbcopy < /dev/null   # 貼上後清除；剪貼簿歷史工具要另外清
 ## 既有 VPS 換成新帳號
 
 順序很重要：舊 kumi-center 執行時啟動 broker，佇列中的舊事件可能送到 LINE；broker 執行時改設定或移動資料，
-新 listener 不會開啟，舊資料也仍在使用。先完成資料庫備份與 migration。下列兩段指令在任何檢查失敗時都會停止。
+新 listener 不會開啟，舊資料也仍在使用。先完成資料庫備份與 migration。下列指令在任何檢查失敗時都會停止。
 
-1. 把本目錄的 `acl`、`mosquitto.conf` 與 `gateway_account.py` 放到 `/home/che/kumi-care-deploy/`。
+1. 把檔案放到只有 root 能寫的目錄。在 Mac 的 kumi-edge 目錄打包，並記下印出的 SHA-256：
 
-2. 執行 `sudo -s` 進入 root shell。停止 kumi-center 與 broker（已停止也可以），備份，換上新設定，移除停用的帳號，
+   ```sh
+   bash deploy/mosquitto/build_release.sh
+   scp .local/kumi-broker.tar kumi:
+   ```
+
+   進入 VPS 的 root shell（`ssh -t kumi`，再 `sudo -i`），第 1 到 3 步都用同一個。貼上 **Mac 畫面上**的
+   SHA-256，不要用 VPS 上算出來的值：
+
+   ```sh
+   hash=貼上Mac顯示的SHA-256
+   ```
+
+   複製、核對後解開。核對的是 root 的副本，原檔之後再被改也沒有影響。沒有顯示 `OK` 就停止：
+
+<!-- test: unpack -->
+```sh
+bash -s "$hash" <<'EOF'
+set -eu
+umask 022
+mkdir -p /opt/kumi-care
+cd /opt/kumi-care
+install -d -m 700 packages
+next=$(mktemp -d packages/next.XXXXXX)
+trap 'rm -r "${next:?}"' EXIT
+cp /home/che/kumi-broker.tar "$next/release.tar"
+echo "$1  $next/release.tar" | sha256sum -c --strict -
+mkdir "$next/files"
+tar -xf "$next/release.tar" -C "$next/files" --no-same-owner --no-same-permissions
+test -d "packages/$1" || mv "$next/files" "packages/$1"
+EOF
+```
+
+2. 先確認所有輸入都只有 root 能改，再停止 kumi-center 與 broker（已停止也可以），備份，換上新設定，移除停用的帳號，
    並移開舊佇列。舊事件存在 client ID `kumi-center-main-v1` 之下，回退版在 8883 讀不到它；移開是第二層保護，
    避免之後連 broker 設定也回退時，舊事件送到 LINE：
 
 <!-- test: migrate -->
 ```sh
-bash <<'EOF'
+bash -s "$hash" <<'EOF'
 set -eu
+files=/opt/kumi-care/packages/$1
+broker=/opt/kumi-care/mosquitto
+# 連結的權限一律是 777，所以也會被拒絕。config 屬於 broker 的使用者 1883
+unsafe=$(find / /opt /opt/kumi-care /opt/kumi-care/packages "$broker" "$broker/admin" "$broker/.env" \
+    -maxdepth 0 \( ! -user root -o -perm /022 \) &&
+  find "$files" \( ! -user root -o -perm /022 \) &&
+  find "$broker/config" -maxdepth 0 \( ! -user root ! -user 1883 -o -perm /022 \)) ||
+  { echo '停止：缺少上列檔案或目錄，沒有改任何檔案。' >&2; exit 1; }
+if test -n "$unsafe"; then
+  printf '停止：非 root 可以修改下列項目，沒有改任何檔案。\n%s\n' "$unsafe" >&2; exit 1
+fi
+for file in acl mosquitto.conf gateway_account.py; do
+  test -s "$files/$file" || { echo "停止：缺少 $files/$file，沒有改任何檔案。" >&2; exit 1; }
+done
 cd /opt/kumi-care/mosquitto
 docker stop kumi-center || true
 docker compose stop
@@ -143,14 +201,15 @@ cp -a config config.before-gateways
 cp -p admin/backend.env admin/backend.env.before-gateways
 mv data data.before-gateways
 install -d -o 1883 -g 1883 -m 750 data
-install -o 1883 -g 1883 -m 640 /home/che/kumi-care-deploy/acl config/acl
-install -o 1883 -g 1883 -m 640 /home/che/kumi-care-deploy/mosquitto.conf config/mosquitto.conf
+install -m 644 "$files/gateway_account.py" gateway_account.py
+install -o 1883 -g 1883 -m 640 "$files/acl" config/acl
+install -o 1883 -g 1883 -m 640 "$files/mosquitto.conf" config/mosquitto.conf
 sed -i -e '/^door-sensor:/d' -e '/^care-observer:/d' config/passwords
 # 新版 kumi-center 從這裡取得 port
 sed -i 's/^MQTT_PORT=.*/MQTT_PORT=8884/' admin/backend.env
 grep -qx 'MQTT_PORT=8884' admin/backend.env
-python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-a
-python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-b
+python3 -I /opt/kumi-care/mosquitto/gateway_account.py add gateway-a
+python3 -I /opt/kumi-care/mosquitto/gateway_account.py add gateway-b
 ls -ln config   # acl、mosquitto.conf、passwords 必須是 1883 1883、-rw-r-----
 EOF
 ```
@@ -174,7 +233,7 @@ printf '%s\n' "$listeners" | grep -q '0\.0\.0\.0:8883 '
 step='開啟 8884'
 printf '%s\n' "$listeners" | grep -q '127\.0\.0\.1:8884 '
 step='權限檢查'
-python3 /home/che/kumi-care-deploy/gateway_account.py check gateway-a gateway-b
+python3 -I /opt/kumi-care/mosquitto/gateway_account.py check gateway-a gateway-b
 docker exec kumi-care-mosquitto mosquitto -h | head -1
 EOF
 ```
@@ -188,7 +247,13 @@ EOF
 
    接著用 synthetic 資料確認兩塊板子的紀錄都存入且沒有 LINE 通知，再接上板子。
 
-全新 VPS：把整個目錄放到 `/home/che/kumi-care-deploy/`，執行 `sudo bash install.sh`，再從第 3 步開始。
+   完成後刪除 VPS 上的舊檔案 `/home/che/kumi-care-deploy`（若存在）與 `/home/che/kumi-broker.tar`。
+
+全新 VPS：做完第 1 步後，在同一個 root shell 執行下列指令，再從第 3 步開始：
+
+```sh
+bash "/opt/kumi-care/packages/$hash/install.sh"
+```
 
 ## 回退
 
@@ -220,7 +285,7 @@ docker compose up -d --force-recreate
 EOF
 ```
 
-- **回退期結束後**：刪除 `acl` 中這一行（repo 與 VPS 都要），再執行 `gateway_account.py add gateway-a` 重新載入
+- **回退期結束後**：刪除 `acl` 中這一行（repo 與 VPS 都要），再執行 `python3 -I /opt/kumi-care/mosquitto/gateway_account.py add gateway-a` 重新載入
   （ACL 可以用 SIGHUP 載入，不需要停止 broker）。
   確認後刪除 `config.before-gateways`、`data.before-gateways` 與 `admin/backend.env.before-gateways`。
 
@@ -272,6 +337,13 @@ openssl s_client -connect kumi.kumiland.cloud:8883 -servername kumi.kumiland.clo
 ```sh
 docker pull eclipse-mosquitto:2
 KUMI_MOSQUITTO_IMAGE=eclipse-mosquitto:2 python -m unittest tests.mosquitto.test_broker tests.mosquitto.test_migration
+```
+
+核對檔案與安裝的測試以 root 在沒有網路的臨時 container 執行，要指定本機已有的 Debian 或 Ubuntu image，
+內含 bash、Python 3、OpenSSL：
+
+```sh
+KUMI_DEPLOY_TEST_IMAGE=... python -m unittest tests.mosquitto.test_release
 ```
 
 未指定時會顯示為 skipped。標有 `<!-- test: … -->` 的指令區塊會由測試直接執行，修改後請重跑。測試只在 127.0.0.1 啟動臨時 container，結束後移除。

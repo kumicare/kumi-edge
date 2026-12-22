@@ -196,6 +196,30 @@ class AccountScript(TestCase):
             self.refused('add', 'gateway-a')
 
 
+class PasswordTransfer(TestCase):
+    def test_documented_command_keeps_only_the_settings_in_a_private_file(self):
+        """A terminal session mixes the sudo prompt and CR line ends into the output."""
+        command = re.search(r'<!-- test: password -->\n```sh\n(.*?)^```$',
+                            (DEPLOY / 'README.md').read_text(), re.S | re.M)[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_root(root)
+            (root / '.local').mkdir()
+            self.assertEqual(run(root, 'add', 'gateway-a')[0], 0)
+            expected = (root / 'admin/gateway-a.env').read_bytes()
+            ssh = root / 'ssh'
+            ssh.write_text('#!/bin/sh\n[ "$1 $2" = "-t kumi" ] || exit 1\n'
+                           "printf '[sudo] password for che: \\r\\nSorry, try again.\\r\\n'\n"
+                           f"sed 's/$/\\r/' '{root}/admin/gateway-a.env'\n")
+            ssh.chmod(0o755)
+            printed = subprocess.run(['bash', '-c', command], check=True, capture_output=True, text=True, cwd=root,
+                                     env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'}).stdout
+            copy = root / '.local/gateway-a.env'
+            self.assertEqual(copy.read_bytes(), expected)
+            self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(printed.strip(), '8')
+
+
 class AclInspection(TestCase):
     def test_only_the_exact_rule_passes(self):
         acl = (DEPLOY / 'acl').read_text()
