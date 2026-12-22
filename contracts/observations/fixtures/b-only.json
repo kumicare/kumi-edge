@@ -1,0 +1,53 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "b-only",
+  "description": "Only gateway B heard a synthetic CLOSED. One receiver is sufficient to form the transition.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b001",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:00:06Z",
+      "monotonicMs": 800,
+      "rssi": -74,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "aba1b0399f5db6c1a0e21dd864b28eec81d6f2f7483bd27b53672179f30dbe2b",
+        "authenticated": true,
+        "sensorFrameCounter": 11,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 1,
+    "refreshCount": 0,
+    "currentState": "CLOSED",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "CLOSED"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:CLOSED:11": [
+        "gateway-b"
+      ]
+    }
+  }
+}
