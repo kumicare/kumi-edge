@@ -266,24 +266,8 @@ class ReconciliationFixtures(unittest.TestCase):
         rapid = next(item for _, item in iter_fixtures()
                      if item["name"] == "rapid-open-close-open")
         check = observation_validator()
-        records = []
-        seen = set()
-        for observation in rapid["observations"]:
-            digest = observation["frameEvidence"]["digest"]
-            if digest in seen:
-                continue
-            seen.add(digest)
-            records.append(copy.deepcopy(observation))
-        stamps = (
-            "2026-01-01T00:00:00Z",
-            "2026-01-01T00:01:00Z",
-            "2026-01-01T00:02:00Z",
-        )
-        counters = (180, 280, 79)
-        for observation, stamp, counter in zip(records, stamps, counters):
-            observation["observedAt"] = stamp
-            observation["frameEvidence"]["sensorExtendedCounter"] = counter
-            observation["frameEvidence"]["sensorFrameCounter"] = counter % 256
+        records = self._rollback_history(79)
+        for observation in records:
             check.validate(observation)
 
         last_two = reconcile(records[1:])
@@ -297,6 +281,64 @@ class ReconciliationFixtures(unittest.TestCase):
                 self.assertEqual(result["currentState"], "OPEN")
                 self.assertEqual(result["logicalTransitionCount"], 3)
                 self.assertEqual(result["transitionTypes"], ["OPEN", "CLOSED", "OPEN"])
+
+    def _rollback_history(self, low_counter):
+        rapid = next(item for _, item in iter_fixtures()
+                     if item["name"] == "rapid-open-close-open")
+        records = []
+        seen = set()
+        for observation in rapid["observations"]:
+            digest = observation["frameEvidence"]["digest"]
+            if digest in seen:
+                continue
+            seen.add(digest)
+            records.append(copy.deepcopy(observation))
+        stamps = (
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:01:00Z",
+            "2026-01-01T00:02:00Z",
+        )
+        counters = (180, 280, low_counter)
+        check = observation_validator()
+        for observation, stamp, counter in zip(records, stamps, counters):
+            observation["observedAt"] = stamp
+            observation["frameEvidence"]["sensorExtendedCounter"] = counter
+            observation["frameEvidence"]["sensorFrameCounter"] = counter % 256
+            check.validate(observation)
+        return records
+
+    def test_unsynced_history_cannot_hide_reset(self):
+        check = observation_validator()
+        for low_counter in (80, 79):
+            records = self._rollback_history(low_counter)
+            last_two = reconcile(records[1:])
+            self.assertEqual(last_two["status"], "OK")
+            self.assertEqual(last_two["currentState"], "OPEN")
+            for mask in range(1, 8):
+                variant = copy.deepcopy(records)
+                for index, observation in enumerate(variant):
+                    if mask & (1 << index):
+                        observation["clockQuality"] = "UNSYNCED"
+                        observation["observedAt"] = None
+                        check.validate(observation)
+                for arrival in permutations(variant):
+                    with self.subTest(low=low_counter, mask=mask,
+                                      arrival=[item["observationId"] for item in arrival]):
+                        result = reconcile(list(arrival))
+                        self.assertEqual(result["status"], "AMBIGUOUS")
+                        self.assertIsNone(result["currentState"])
+                        self.assertEqual(result["logicalTransitionCount"], 0)
+
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        newer = copy.deepcopy(late["observations"][0])
+        older = copy.deepcopy(late["observations"][1])
+        newer["frameEvidence"]["sensorExtendedCounter"] = 79 + 199
+        newer["frameEvidence"]["sensorFrameCounter"] = (79 + 199) % 256
+        newer["clockQuality"] = "UNSYNCED"
+        newer["observedAt"] = None
+        result = reconcile([newer, older])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["currentState"], "OPEN")
 
     def test_strictly_separated_reset_and_delayed_replay_still_hold(self):
         reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")

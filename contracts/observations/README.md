@@ -105,7 +105,9 @@ reconstructed from those two frames alone. Missing events never imply safety.
   must not hide a large rollback. Compare every high-counter reception
   interval with every low-counter reception interval across all gateways.
   If those intervals touch or overlap, the batch is `AMBIGUOUS` and
-  `currentState` stays null. Counters from different epochs must not be
+  `currentState` stays null. If any record is unsynced, a full counter
+  span of `RESET_GAP` or more is also `AMBIGUOUS`; adjacent gaps alone
+  must not hide that span. Counters from different epochs must not be
   compared as one series. The first authenticated frame of a confirmed new
   epoch is a new logical transition even if `eventType` is unchanged.
 - **Gateway reboot.** A new `bootId` resets gateway `sequence` only. Sensor

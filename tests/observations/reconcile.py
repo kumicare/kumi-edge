@@ -196,9 +196,11 @@ def _order_frames(frames):
         return _order_synced_frames(frames)
 
     by_counter = sorted(frames, key=lambda item: item["sensorExtendedCounter"])
-    for previous, frame in zip(by_counter, by_counter[1:]):
-        if frame["sensorExtendedCounter"] - previous["sensorExtendedCounter"] >= RESET_GAP:
-            return [], {"reason": "UNCORROBORATED_COUNTER_ROLLBACK"}
+    span = (
+        by_counter[-1]["sensorExtendedCounter"] - by_counter[0]["sensorExtendedCounter"]
+    )
+    if span >= RESET_GAP:
+        return [], {"reason": "UNCORROBORATED_COUNTER_ROLLBACK"}
     return [dict(frame, epoch=0) for frame in by_counter], None
 
 
