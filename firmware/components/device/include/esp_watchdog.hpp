@@ -9,7 +9,7 @@ namespace device {
 // Host tests inject a fake Watchdog instead.
 class EspTaskWatchdog final : public Watchdog {
   public:
-    void arm(Millis timeout_ms) override;
+    bool arm(Millis timeout_ms) override;
     void feed() override;
     bool expired() const override;
     bool armed() const { return armed_; }

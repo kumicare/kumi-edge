@@ -32,11 +32,17 @@ struct FakeWatchdog final : Watchdog {
     Millis last_feed{0};
     unsigned feeds{0};
     bool armed{false};
+    bool fail_arm{false};
 
-    void arm(Millis timeout_ms) override {
+    bool arm(Millis timeout_ms) override {
+        if (fail_arm) {
+            armed = false;
+            return false;
+        }
         timeout = timeout_ms == 0 ? 1 : timeout_ms;
         armed = true;
         last_feed = clock ? clock->now : 0;
+        return true;
     }
     void feed() override {
         ++feeds;
@@ -136,6 +142,18 @@ void missing_and_invalid_provisioning() {
     assert(config.load(input) == ProvisionError::invalid_tls_material);
 
     input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.tls_ca_pem = bytes_view("-----END CERTIFICATE-----\njunk\n-----BEGIN CERTIFICATE-----\n");
+    assert(config.load(input) == ProvisionError::invalid_tls_material);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.mqtt_port = 1883;
+    input.allow_insecure_mqtt_port = true;
+    load_ok(config, input);
+    char insecure_summary[kSummaryMax];
+    assert(config.format_redacted(insecure_summary, sizeof(insecure_summary)));
+    assert(std::strstr(insecure_summary, "insecure_port=true"));
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
     input.tls_ca_pem = {};
     input.use_certificate_bundle = true;
     load_ok(config, input);
@@ -215,6 +233,29 @@ void stalled_scan_is_independent() {
     health.tick();
     snap = health.snapshot();
     assert(snap.scanner == ScannerHealth::scanning);
+}
+
+void scanner_restart_starts_a_new_stall_window() {
+    DeviceConfig config;
+    load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
+    FakeClock clock;
+    FakeWatchdog watchdog;
+    watchdog.clock = &clock;
+    HealthPolicy policy;
+    policy.scan_stall_ms = 10;
+    policy.watchdog_timeout_ms = 20;
+    DeviceHealth health(config, clock, watchdog, policy);
+
+    health.start_scanner();
+    health.note_scan_activity();
+    health.tick();
+    health.stop_scanner();
+    clock.now = 1000;
+    health.start_scanner();
+    health.tick();
+    assert(health.snapshot().scanner == ScannerHealth::scanning);
+    assert(watchdog.feeds >= 2);
+    assert(health.snapshot().watchdog == WatchdogState::ok);
 }
 
 void stalled_scan_stops_watchdog_feeds() {
@@ -359,6 +400,19 @@ void watchdog_expires_without_ticks() {
     assert(watchdog.feeds == 2);
 }
 
+void failed_watchdog_arm_reports_disarmed() {
+    DeviceConfig config;
+    load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
+    FakeClock clock;
+    FakeWatchdog watchdog;
+    watchdog.clock = &clock;
+    watchdog.fail_arm = true;
+    DeviceHealth health(config, clock, watchdog);
+    health.tick();
+    assert(watchdog.feeds == 0);
+    assert(health.snapshot().watchdog == WatchdogState::disarmed);
+}
+
 void redacted_output_hides_private_values() {
     DeviceConfig config;
     load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
@@ -419,11 +473,13 @@ int main() {
     missing_and_invalid_provisioning();
     duplicate_client_ids_are_rejected();
     stalled_scan_is_independent();
+    scanner_restart_starts_a_new_stall_window();
     stalled_scan_stops_watchdog_feeds();
     newer_activity_does_not_underflow_to_stall();
     offline_connectivity_does_not_rewrite_other_health();
     sensor_stale_is_not_scanner_or_connectivity();
     watchdog_expires_without_ticks();
+    failed_watchdog_arm_reports_disarmed();
     redacted_output_hides_private_values();
     default_config_has_no_compiled_secrets();
 }

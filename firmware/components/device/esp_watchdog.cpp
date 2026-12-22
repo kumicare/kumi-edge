@@ -20,7 +20,7 @@ std::uint32_t idle_core_mask() {
 
 } // namespace
 
-void EspTaskWatchdog::arm(Millis timeout_ms) {
+bool EspTaskWatchdog::arm(Millis timeout_ms) {
     const std::uint32_t timeout = timeout_ms == 0 ? 1 : static_cast<std::uint32_t>(timeout_ms);
     esp_task_wdt_config_t config{};
     config.timeout_ms = timeout;
@@ -35,11 +35,12 @@ void EspTaskWatchdog::arm(Millis timeout_ms) {
     }
     if (err != ESP_OK) {
         armed_ = false;
-        return;
+        return false;
     }
 
     err = esp_task_wdt_add(nullptr);
     armed_ = err == ESP_OK || esp_task_wdt_status(nullptr) == ESP_OK;
+    return armed_;
 }
 
 void EspTaskWatchdog::feed() {

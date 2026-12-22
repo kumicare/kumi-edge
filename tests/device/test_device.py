@@ -52,22 +52,24 @@ class DeviceHostTests(unittest.TestCase):
     def test_clang_analyzer_has_no_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             plist = Path(directory) / "analysis.plist"
-            subprocess.run(
-                [
-                    os.environ.get("CXX", "clang++"),
-                    "--analyze",
-                    "-std=c++17",
-                    f"-I{INCLUDE}",
-                    str(TEST_CPP),
-                    "-o",
-                    str(plist),
-                ],
-                check=True,
-                timeout=30,
-            )
-            with plist.open("rb") as handle:
-                diagnostics = plistlib.load(handle)["diagnostics"]
-            self.assertEqual(diagnostics, [])
+            for source, name in ((TEST_CPP, "test.plist"), (COMPONENT / "device.cpp", "device.plist")):
+                plist = Path(directory) / name
+                subprocess.run(
+                    [
+                        os.environ.get("CXX", "clang++"),
+                        "--analyze",
+                        "-std=c++17",
+                        f"-I{INCLUDE}",
+                        str(source),
+                        "-o",
+                        str(plist),
+                    ],
+                    check=True,
+                    timeout=30,
+                )
+                with plist.open("rb") as handle:
+                    diagnostics = plistlib.load(handle)["diagnostics"]
+                self.assertEqual(diagnostics, [])
 
     def test_sources_have_no_compiled_private_defaults(self):
         forbidden = (

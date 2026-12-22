@@ -67,20 +67,29 @@ bool secret_ok(BytesView view, std::size_t max_size) {
     return !view_empty(view) && view.size <= max_size && !all_zero(view);
 }
 
-bool contains_bytes(BytesView haystack, const char *needle) {
+std::size_t find_bytes(BytesView haystack, const char *needle, std::size_t from) {
     const std::size_t n = std::strlen(needle);
-    if (view_empty(haystack) || n == 0 || haystack.size < n)
-        return false;
-    for (std::size_t i = 0; i + n <= haystack.size; ++i) {
+    if (view_empty(haystack) || n == 0 || from >= haystack.size || haystack.size - from < n)
+        return haystack.size;
+    for (std::size_t i = from; i + n <= haystack.size; ++i) {
         if (std::memcmp(haystack.data + i, needle, n) == 0)
-            return true;
+            return i;
     }
-    return false;
+    return haystack.size;
 }
 
 bool pem_shape_ok(BytesView view) {
-    return !view_empty(view) && view.size <= kPemMax && contains_bytes(view, "-----BEGIN ") &&
-           contains_bytes(view, "-----END ");
+    if (view_empty(view) || view.size > kPemMax)
+        return false;
+    std::size_t i = 0;
+    while (i < view.size && (view.data[i] == ' ' || view.data[i] == '\t' || view.data[i] == '\r' ||
+                             view.data[i] == '\n'))
+        ++i;
+    const std::size_t begin = find_bytes(view, "-----BEGIN ", i);
+    if (begin != i)
+        return false;
+    const std::size_t end = find_bytes(view, "-----END ", begin + 11);
+    return end < view.size;
 }
 
 Millis nonzero(Millis value) { return value == 0 ? 1 : value; }
@@ -291,6 +300,7 @@ DeviceConfig &DeviceConfig::operator=(DeviceConfig &&other) noexcept {
     sensor_bindkey_ = static_cast<SecretBytes<kBindkeySize> &&>(other.sensor_bindkey_);
     wifi_password_ = static_cast<SecretBytes<kPasswordMax> &&>(other.wifi_password_);
     use_certificate_bundle_ = other.use_certificate_bundle_;
+    insecure_mqtt_port_ = other.insecure_mqtt_port_;
     ready_ = other.ready_;
     other.clear();
     return *this;
@@ -309,6 +319,7 @@ void DeviceConfig::clear() {
     sensor_bindkey_.clear();
     wifi_password_.clear();
     use_certificate_bundle_ = false;
+    insecure_mqtt_port_ = false;
     ready_ = false;
 }
 
@@ -373,26 +384,43 @@ ProvisionError DeviceConfig::load(const ProvisioningInput &input) {
         return error;
     if (!copy_text(identity_.board_id, sizeof(identity_.board_id), input.board_id) ||
         !copy_text(identity_.mqtt_client_id, sizeof(identity_.mqtt_client_id),
-                   input.mqtt_client_id))
+                   input.mqtt_client_id)) {
+        clear();
         return ProvisionError::invalid_board_id;
+    }
     const TextView gateway = view_empty(input.gateway_id) ? input.board_id : input.gateway_id;
-    if (!copy_text(identity_.gateway_id, sizeof(identity_.gateway_id), gateway))
+    if (!copy_text(identity_.gateway_id, sizeof(identity_.gateway_id), gateway)) {
+        clear();
         return ProvisionError::invalid_gateway_id;
-    if (!copy_text(mqtt_host_, sizeof(mqtt_host_), input.mqtt_host))
+    }
+    if (!copy_text(mqtt_host_, sizeof(mqtt_host_), input.mqtt_host)) {
+        clear();
         return ProvisionError::invalid_mqtt_host;
-    if (!copy_text(mqtt_username_, sizeof(mqtt_username_), input.mqtt_username))
+    }
+    if (!copy_text(mqtt_username_, sizeof(mqtt_username_), input.mqtt_username)) {
+        clear();
         return ProvisionError::invalid_mqtt_username;
-    if (!copy_text(wifi_ssid_, sizeof(wifi_ssid_), input.wifi_ssid))
+    }
+    if (!copy_text(wifi_ssid_, sizeof(wifi_ssid_), input.wifi_ssid)) {
+        clear();
         return ProvisionError::invalid_wifi_ssid;
+    }
     identity_.target = input.target;
     identity_.role = input.role;
     mqtt_port_ = input.mqtt_port;
     use_certificate_bundle_ = input.use_certificate_bundle;
-    if (!mqtt_password_.assign(input.mqtt_password) ||
-        !sensor_bindkey_.assign(input.sensor_bindkey) ||
-        !wifi_password_.assign(input.wifi_password)) {
+    insecure_mqtt_port_ = input.mqtt_port != kDefaultMqttPort;
+    if (!mqtt_password_.assign(input.mqtt_password)) {
         clear();
         return ProvisionError::missing_mqtt_password;
+    }
+    if (!sensor_bindkey_.assign(input.sensor_bindkey)) {
+        clear();
+        return ProvisionError::invalid_sensor_bindkey;
+    }
+    if (!wifi_password_.assign(input.wifi_password)) {
+        clear();
+        return ProvisionError::missing_wifi_password;
     }
     if (!view_empty(input.tls_ca_pem) && !tls_ca_pem_.assign(input.tls_ca_pem)) {
         clear();
@@ -419,12 +447,12 @@ bool DeviceConfig::format_redacted(char *out, std::size_t capacity) const {
         "provisioned=true board_id=%s mqtt_client_id=%s gateway_id=%s target=%s role=%s "
         "mqtt_host=present mqtt_port=%u mqtt_username=present wifi_ssid=present "
         "mqtt_password=redacted wifi_password=redacted sensor_bindkey=redacted tls_ca=%s "
-        "tls_client_cert=%s tls_client_key=redacted cert_bundle=%s",
+        "tls_client_cert=%s tls_client_key=redacted cert_bundle=%s insecure_port=%s",
         identity_.board_id, identity_.mqtt_client_id, identity_.gateway_id,
         to_string(identity_.target), to_string(identity_.role), static_cast<unsigned>(mqtt_port_),
         tls_ca_pem_.empty() ? "absent" : "present",
         tls_client_cert_pem_.empty() ? "absent" : "present",
-        use_certificate_bundle_ ? "present" : "absent");
+        use_certificate_bundle_ ? "present" : "absent", insecure_mqtt_port_ ? "true" : "false");
     return wrote > 0 && static_cast<std::size_t>(wrote) < capacity;
 }
 
@@ -475,6 +503,7 @@ void DeviceHealth::set_drop_count(std::uint32_t drops) { drops_ = drops; }
 void DeviceHealth::start_scanner() {
     scanner_started_ = true;
     started_scan_ms_ = clock_.monotonic_ms();
+    have_scan_ = false;
     scanner_ = ScannerHealth::scanning;
 }
 
@@ -515,13 +544,11 @@ void DeviceHealth::refresh(Millis now) {
 
 void DeviceHealth::tick() {
     const Millis now = clock_.monotonic_ms();
-    if (!watchdog_armed_) {
-        watchdog_.arm(policy_.watchdog_timeout_ms);
-        watchdog_armed_ = true;
-    }
+    if (!watchdog_armed_)
+        watchdog_armed_ = watchdog_.arm(policy_.watchdog_timeout_ms);
     refresh(now);
     // Stalled scan is a supervised-work failure. Stop feeding so TWDT can recover.
-    if (scanner_ != ScannerHealth::stalled)
+    if (watchdog_armed_ && scanner_ != ScannerHealth::stalled)
         watchdog_.feed();
     if (!have_heartbeat_ || saturating_age(now, last_heartbeat_ms_) >= policy_.heartbeat_ms) {
         last_heartbeat_ms_ = now;
@@ -583,7 +610,11 @@ bool DeviceHealth::format_heartbeat(char *out, std::size_t capacity) const {
     int used = 0;
     if (!append(out, capacity, used, "HEARTBEAT "))
         return false;
-    return format_snapshot(snapshot(), out + used, capacity - static_cast<std::size_t>(used));
+    if (!format_snapshot(snapshot(), out + used, capacity - static_cast<std::size_t>(used)))
+        return false;
+    used = static_cast<int>(std::strlen(out));
+    return append(out, capacity, used,
+                  config_.insecure_mqtt_port() ? " insecure_port=true" : " insecure_port=false");
 }
 
 bool DeviceHealth::format_health(char *out, std::size_t capacity) const {

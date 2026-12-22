@@ -113,7 +113,7 @@ class Clock {
 class Watchdog {
   public:
     virtual ~Watchdog() = default;
-    virtual void arm(Millis timeout_ms) = 0;
+    virtual bool arm(Millis timeout_ms) = 0;
     virtual void feed() = 0;
     virtual bool expired() const = 0;
 };
@@ -207,6 +207,7 @@ class DeviceConfig {
     BytesView sensor_bindkey() const { return sensor_bindkey_.view(); }
     BytesView wifi_password() const { return wifi_password_.view(); }
     bool use_certificate_bundle() const { return use_certificate_bundle_; }
+    bool insecure_mqtt_port() const { return insecure_mqtt_port_; }
     bool format_redacted(char *out, std::size_t capacity) const;
 
   private:
@@ -222,6 +223,7 @@ class DeviceConfig {
     SecretBytes<kBindkeySize> sensor_bindkey_{};
     SecretBytes<kPasswordMax> wifi_password_{};
     bool use_certificate_bundle_{false};
+    bool insecure_mqtt_port_{false};
     bool ready_{false};
 };
 
