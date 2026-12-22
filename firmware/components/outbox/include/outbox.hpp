@@ -45,11 +45,11 @@ struct ObservationView {
 class Outbox {
   public:
     static constexpr size_t kMaxIdLen = 36;
-    static constexpr size_t kMaxPayloadLen = 512;
+    static constexpr size_t kMaxPayloadLen = 960;
     static constexpr size_t kMaxPending = 32;
     static constexpr size_t kMaxAckedHistory = 32;
     static constexpr size_t kMaxIndex = kMaxPending + kMaxAckedHistory;
-    static constexpr size_t kSlotSize = 576;
+    static constexpr size_t kSlotSize = 1024;
 
     struct Config {
         size_t capacity = 16;
@@ -75,6 +75,7 @@ class Outbox {
     uint32_t corrupt_count() const { return corrupt_count_; }
     uint32_t acked_retired_count() const { return acked_retired_count_; }
     uint32_t reformat_count() const { return reformat_count_; }
+    uint32_t salvage_dropped_count() const { return salvage_dropped_count_; }
     bool overflowed() const { return overflow_count_ > 0; }
     bool opened() const { return opened_; }
 
@@ -96,7 +97,6 @@ class Outbox {
     uint8_t id_buf_[kMaxIdLen]{};
     mutable uint8_t slot_buf_[kSlotSize]{};
     uint8_t scratch_payload_[kMaxPayloadLen]{};
-    uint8_t salvage_payload_[kMaxIndex][kMaxPayloadLen]{};
     size_t bank_size_ = 0;
     size_t active_bank_ = 0;
     uint32_t generation_ = 0;
@@ -107,6 +107,7 @@ class Outbox {
     uint32_t corrupt_count_ = 0;
     uint32_t acked_retired_count_ = 0;
     uint32_t reformat_count_ = 0;
+    uint32_t salvage_dropped_count_ = 0;
     bool opened_ = false;
     bool overflow_dirty_ = false;
 
@@ -139,8 +140,12 @@ class Outbox {
     uint8_t state_rank(DeliveryState state) const;
     void apply_salvage_record(const IndexEntry &decoded);
     bool salvage_has_terminal(const uint8_t *id, size_t id_len, uint64_t sequence) const;
-    size_t count_committed_slots(size_t bank) const;
-    size_t choose_salvage_dest() const;
+    bool find_salvage_copy_in_bank(size_t bank, const IndexEntry &entry, size_t *offset) const;
+    size_t count_free_trailing_slots(size_t bank, size_t *first_free_offset) const;
+    bool offset_in_bank(size_t offset, size_t bank) const;
+    OutboxStatus write_raw_slot(size_t offset, const IndexEntry &entry, const uint8_t *payload);
+    OutboxStatus stage_missing_to_bank(size_t src, size_t dest, size_t missing_count);
+    void drop_unstageable_records(size_t src, size_t available_slots);
 };
 
 inline const char *outbox_status_name(OutboxStatus status) {

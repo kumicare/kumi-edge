@@ -10,7 +10,7 @@ namespace kumi {
 // sentinel region that the outbox Storage view never covers.
 class FakeFlash : public Storage {
   public:
-    static constexpr size_t kDefaultSize = 32 * 1024;
+    static constexpr size_t kDefaultSize = 64 * 1024;
     static constexpr size_t kDefaultSector = 4096;
     static constexpr size_t kUserNvsSize = 4096;
 
