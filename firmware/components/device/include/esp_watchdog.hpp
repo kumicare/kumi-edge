@@ -5,12 +5,14 @@
 namespace kumi {
 namespace device {
 
-// ESP-IDF task watchdog adapter. Host tests inject a fake Watchdog instead.
+// ESP-IDF task watchdog adapter. Arm and feed from the same task only.
+// Host tests inject a fake Watchdog instead.
 class EspTaskWatchdog final : public Watchdog {
   public:
     void arm(Millis timeout_ms) override;
     void feed() override;
     bool expired() const override;
+    bool armed() const { return armed_; }
 
   private:
     bool armed_{false};

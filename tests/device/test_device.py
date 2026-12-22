@@ -16,9 +16,11 @@ INCLUDE = COMPONENT / "include"
 PRIVATE_MARKERS = (
     "synthetic-mqtt-secret",
     "synthetic-wifi-secret",
-    "synthetic-ca-pem",
-    "synthetic-client-cert",
-    "synthetic-client-key",
+    "SYNTHETIC-TEST-CA",
+    "SYNTHETIC-TEST-CERT",
+    "SYNTHETIC-TEST-KEY",
+    "lab-ssid",
+    "device-user",
 )
 
 

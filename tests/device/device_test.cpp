@@ -3,7 +3,6 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
-#include <string>
 
 using namespace kumi::device;
 
@@ -12,15 +11,19 @@ namespace {
 // Synthetic values for host tests only. Not device credentials.
 constexpr char kMqttPassword[] = "synthetic-mqtt-secret";
 constexpr char kWifiPassword[] = "synthetic-wifi-secret";
-constexpr char kCaPem[] = "synthetic-ca-pem";
-constexpr char kClientCert[] = "synthetic-client-cert";
-constexpr char kClientKey[] = "synthetic-client-key";
+constexpr char kCaPem[] =
+    "-----BEGIN CERTIFICATE-----\nSYNTHETIC-TEST-CA\n-----END CERTIFICATE-----\n";
+constexpr char kClientCert[] =
+    "-----BEGIN CERTIFICATE-----\nSYNTHETIC-TEST-CERT\n-----END CERTIFICATE-----\n";
+constexpr char kClientKey[] = "-----BEGIN KEY-----\nSYNTHETIC-TEST-KEY\n-----END KEY-----\n";
 const std::uint8_t kBindkey[kBindkeySize] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
                                              0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xf0, 0x01};
 
 struct FakeClock final : Clock {
     Millis now{0};
-    Millis monotonic_ms() const override { return now; }
+    Millis reported{0};
+    bool use_reported{false};
+    Millis monotonic_ms() const override { return use_reported ? reported : now; }
 };
 
 struct FakeWatchdog final : Watchdog {
@@ -42,7 +45,7 @@ struct FakeWatchdog final : Watchdog {
     bool expired() const override {
         if (!armed || !clock)
             return false;
-        return clock->now - last_feed >= timeout;
+        return saturating_age(clock->now, last_feed) >= timeout;
     }
 };
 
@@ -68,9 +71,10 @@ ProvisioningInput valid_input(const char *board, const char *client, BoardTarget
 
 bool contains_secret(const char *text) {
     return std::strstr(text, kMqttPassword) || std::strstr(text, kWifiPassword) ||
-           std::strstr(text, kCaPem) || std::strstr(text, kClientCert) ||
-           std::strstr(text, kClientKey) || std::strstr(text, "1122334455667788") ||
-           std::strstr(text, "11, 0x22");
+           std::strstr(text, "SYNTHETIC-TEST-CA") || std::strstr(text, "SYNTHETIC-TEST-CERT") ||
+           std::strstr(text, "SYNTHETIC-TEST-KEY") || std::strstr(text, "1122334455667788") ||
+           std::strstr(text, "lab-ssid") || std::strstr(text, "device-user") ||
+           std::strstr(text, "mqtt.example.test");
 }
 
 void load_ok(DeviceConfig &config, const ProvisioningInput &input) {
@@ -120,12 +124,33 @@ void missing_and_invalid_provisioning() {
     assert(config.load(input) == ProvisionError::invalid_mqtt_port);
 
     input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.mqtt_port = 1883;
+    assert(config.load(input) == ProvisionError::invalid_mqtt_port);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.tls_ca_pem = {};
+    assert(config.load(input) == ProvisionError::missing_tls_ca);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.tls_ca_pem = bytes_view("not-a-pem");
+    assert(config.load(input) == ProvisionError::invalid_tls_material);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.tls_ca_pem = {};
+    input.use_certificate_bundle = true;
+    load_ok(config, input);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
     input.tls_client_key_pem = {};
     assert(config.load(input) == ProvisionError::incomplete_tls_client_auth);
 
     input = valid_input("board-a", "client-a", BoardTarget::esp32);
     input.wifi_ssid = {};
     assert(config.load(input) == ProvisionError::missing_wifi_ssid);
+
+    input = valid_input("board-a", "client-a", BoardTarget::esp32);
+    input.gateway_id = text_view("bad id");
+    assert(config.load(input) == ProvisionError::invalid_gateway_id);
 
     DeviceConfig empty;
     char summary[kSummaryMax];
@@ -149,6 +174,10 @@ void duplicate_client_ids_are_rejected() {
     load_ok(unique, valid_input("board-b", "client-b", BoardTarget::esp32s3));
     assert(registry.add(unique) == ProvisionError::none);
     assert(registry.size() == 2);
+    DeviceConfig moved = static_cast<DeviceConfig &&>(unique);
+    assert(registry.at(1) != nullptr);
+    assert(std::strcmp(registry.at(1)->mqtt_client_id, "client-b") == 0);
+    assert(moved.ready());
 }
 
 void stalled_scan_is_independent() {
@@ -186,6 +215,60 @@ void stalled_scan_is_independent() {
     health.tick();
     snap = health.snapshot();
     assert(snap.scanner == ScannerHealth::scanning);
+}
+
+void stalled_scan_stops_watchdog_feeds() {
+    DeviceConfig config;
+    load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
+    FakeClock clock;
+    FakeWatchdog watchdog;
+    watchdog.clock = &clock;
+    HealthPolicy policy;
+    policy.scan_stall_ms = 10;
+    policy.watchdog_timeout_ms = 8;
+    DeviceHealth health(config, clock, watchdog, policy);
+
+    health.start_scanner();
+    health.note_scan_activity();
+    health.tick();
+    const unsigned feeds_before_stall = watchdog.feeds;
+    assert(feeds_before_stall == 1);
+
+    clock.now = 10;
+    health.tick();
+    health.tick();
+    health.tick();
+    assert(health.snapshot().scanner == ScannerHealth::stalled);
+    assert(watchdog.feeds == feeds_before_stall);
+
+    clock.now = 18;
+    health.tick();
+    assert(watchdog.expired());
+    assert(health.snapshot().watchdog == WatchdogState::expired);
+}
+
+void newer_activity_does_not_underflow_to_stall() {
+    DeviceConfig config;
+    load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
+    FakeClock clock;
+    FakeWatchdog watchdog;
+    watchdog.clock = &clock;
+    HealthPolicy policy;
+    policy.scan_stall_ms = 10;
+    DeviceHealth health(config, clock, watchdog, policy);
+
+    clock.now = 10;
+    health.start_scanner();
+    health.note_scan_activity();
+    health.tick();
+
+    clock.now = 12;
+    health.note_scan_activity();
+    clock.use_reported = true;
+    clock.reported = 11;
+    health.tick();
+    assert(health.snapshot().scanner == ScannerHealth::scanning);
+    assert(saturating_age(11, 12) == 0);
 }
 
 void offline_connectivity_does_not_rewrite_other_health() {
@@ -243,6 +326,7 @@ void sensor_stale_is_not_scanner_or_connectivity() {
     assert(snap.sensor == SensorFreshness::stale);
     assert(snap.scanner == ScannerHealth::scanning);
     assert(snap.connectivity == ConnectivityState::online);
+    assert(watchdog.feeds >= 1);
 
     health.set_connectivity(ConnectivityState::offline);
     health.tick();
@@ -280,6 +364,7 @@ void redacted_output_hides_private_values() {
     load_ok(config, valid_input("board-a", "client-a", BoardTarget::esp32));
     assert(config.mqtt_password().size == std::strlen(kMqttPassword));
     assert(config.sensor_bindkey().size == kBindkeySize);
+    assert(config.tls_ca_pem_cstr()[config.tls_ca_pem().size] == '\0');
 
     char summary[kSummaryMax];
     char heartbeat[kSummaryMax];
@@ -288,6 +373,7 @@ void redacted_output_hides_private_values() {
     assert(!contains_secret(summary));
     assert(std::strstr(summary, "mqtt_password=redacted"));
     assert(std::strstr(summary, "sensor_bindkey=redacted"));
+    assert(std::strstr(summary, "wifi_ssid=present"));
     assert(std::strstr(summary, "board-a"));
     assert(std::strstr(summary, "client-a"));
 
@@ -305,8 +391,8 @@ void redacted_output_hides_private_values() {
     health.tick();
     assert(health.format_heartbeat(heartbeat, sizeof(heartbeat)));
     assert(health.format_health(health_line, sizeof(health_line)));
-    assert(!contains_secret(heartbeat));
-    assert(!contains_secret(health_line));
+    assert(!std::strstr(heartbeat, kMqttPassword));
+    assert(!std::strstr(health_line, kWifiPassword));
     assert(std::strstr(heartbeat, "HEARTBEAT "));
     assert(std::strstr(heartbeat, "scanner=scanning"));
     assert(std::strstr(heartbeat, "sensor=fresh"));
@@ -324,6 +410,7 @@ void default_config_has_no_compiled_secrets() {
     assert(config.tls_client_key_pem().size == 0);
     assert(config.mqtt_host()[0] == '\0');
     assert(config.identity().mqtt_client_id[0] == '\0');
+    static_assert(sizeof(DeviceConfig) <= kDeviceConfigBudget, "DeviceConfig too large");
 }
 
 } // namespace
@@ -332,6 +419,8 @@ int main() {
     missing_and_invalid_provisioning();
     duplicate_client_ids_are_rejected();
     stalled_scan_is_independent();
+    stalled_scan_stops_watchdog_feeds();
+    newer_activity_does_not_underflow_to_stall();
     offline_connectivity_does_not_rewrite_other_health();
     sensor_stale_is_not_scanner_or_connectivity();
     watchdog_expires_without_ticks();

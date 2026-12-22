@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace kumi {
 namespace device {
@@ -18,7 +19,9 @@ constexpr std::size_t kBindkeySize = 16;
 constexpr std::size_t kPemMax = 2048;
 constexpr std::size_t kMaxBoards = 4;
 constexpr std::size_t kSummaryMax = 384;
+constexpr std::size_t kDeviceConfigBudget = 8192;
 constexpr std::uint16_t kDefaultMqttPort = 8883;
+constexpr Millis kProvisionalSensorStaleMs = 120000;
 
 enum class BoardTarget : std::uint8_t { unset = 0, esp32, esp32s3 };
 enum class BoardRole : std::uint8_t { unset = 0, receiver };
@@ -32,6 +35,7 @@ enum class ProvisionError : std::uint8_t {
     none = 0,
     missing_board_id,
     invalid_board_id,
+    invalid_gateway_id,
     missing_mqtt_client_id,
     invalid_mqtt_client_id,
     missing_target,
@@ -40,12 +44,15 @@ enum class ProvisionError : std::uint8_t {
     invalid_mqtt_host,
     invalid_mqtt_port,
     missing_mqtt_username,
+    invalid_mqtt_username,
     missing_mqtt_password,
     incomplete_tls_client_auth,
+    missing_tls_ca,
     invalid_tls_material,
     missing_sensor_bindkey,
     invalid_sensor_bindkey,
     missing_wifi_ssid,
+    invalid_wifi_ssid,
     missing_wifi_password,
     duplicate_mqtt_client_id,
     duplicate_board_id,
@@ -79,6 +86,8 @@ struct ProvisioningInput {
     BytesView sensor_bindkey{};
     TextView wifi_ssid{};
     BytesView wifi_password{};
+    bool use_certificate_bundle{false};
+    bool allow_insecure_mqtt_port{false};
 };
 
 const char *to_string(BoardTarget value);
@@ -93,6 +102,7 @@ const char *to_string(ProvisionError value);
 TextView text_view(const char *value);
 BytesView bytes_view(const char *value);
 BytesView bytes_view(const std::uint8_t *data, std::size_t size);
+Millis saturating_age(Millis now, Millis then);
 
 class Clock {
   public:
@@ -108,25 +118,57 @@ class Watchdog {
     virtual bool expired() const = 0;
 };
 
-// Bounded secret storage. Copies wipe on destruction and never format themselves.
-class SecretBytes {
+// Bounded secret storage with a trailing NUL. Never formats itself.
+template <std::size_t N> class SecretBytes {
   public:
     SecretBytes() = default;
-    ~SecretBytes();
+    ~SecretBytes() { clear(); }
     SecretBytes(const SecretBytes &) = delete;
     SecretBytes &operator=(const SecretBytes &) = delete;
-    SecretBytes(SecretBytes &&other) noexcept;
-    SecretBytes &operator=(SecretBytes &&other) noexcept;
+    SecretBytes(SecretBytes &&other) noexcept {
+        assign(other.view());
+        other.clear();
+    }
+    SecretBytes &operator=(SecretBytes &&other) noexcept {
+        if (this != &other) {
+            assign(other.view());
+            other.clear();
+        }
+        return *this;
+    }
 
-    bool assign(BytesView value, std::size_t max_size);
-    void clear();
+    bool assign(BytesView value) {
+        clear();
+        if (value.data == nullptr || value.size == 0 || value.size > N)
+            return false;
+        std::memcpy(data_, value.data, value.size);
+        data_[value.size] = 0;
+        size_ = value.size;
+        return true;
+    }
+    void clear() {
+        auto *bytes = reinterpret_cast<volatile std::uint8_t *>(data_);
+        for (std::size_t i = 0; i < sizeof(data_); ++i)
+            bytes[i] = 0;
+        size_ = 0;
+    }
     bool empty() const { return size_ == 0; }
     std::size_t size() const { return size_; }
     BytesView view() const { return {data_, size_}; }
-    bool equals(BytesView value) const;
+    const char *c_str() const { return reinterpret_cast<const char *>(data_); }
+    bool equals(BytesView value) const {
+        if (value.size != size_)
+            return false;
+        if (size_ == 0)
+            return value.data == nullptr || value.size == 0;
+        std::uint8_t diff = 0;
+        for (std::size_t i = 0; i < size_; ++i)
+            diff = static_cast<std::uint8_t>(diff | (data_[i] ^ value.data[i]));
+        return diff == 0;
+    }
 
   private:
-    std::uint8_t data_[kPemMax]{};
+    std::uint8_t data_[N + 1]{};
     std::size_t size_{0};
 };
 
@@ -157,10 +199,14 @@ class DeviceConfig {
     const char *wifi_ssid() const { return wifi_ssid_; }
     BytesView mqtt_password() const { return mqtt_password_.view(); }
     BytesView tls_ca_pem() const { return tls_ca_pem_.view(); }
+    const char *tls_ca_pem_cstr() const { return tls_ca_pem_.c_str(); }
     BytesView tls_client_cert_pem() const { return tls_client_cert_pem_.view(); }
+    const char *tls_client_cert_pem_cstr() const { return tls_client_cert_pem_.c_str(); }
     BytesView tls_client_key_pem() const { return tls_client_key_pem_.view(); }
+    const char *tls_client_key_pem_cstr() const { return tls_client_key_pem_.c_str(); }
     BytesView sensor_bindkey() const { return sensor_bindkey_.view(); }
     BytesView wifi_password() const { return wifi_password_.view(); }
+    bool use_certificate_bundle() const { return use_certificate_bundle_; }
     bool format_redacted(char *out, std::size_t capacity) const;
 
   private:
@@ -169,14 +215,17 @@ class DeviceConfig {
     char mqtt_username_[kUserMax + 1]{};
     char wifi_ssid_[kSsidMax + 1]{};
     std::uint16_t mqtt_port_{0};
-    SecretBytes mqtt_password_{};
-    SecretBytes tls_ca_pem_{};
-    SecretBytes tls_client_cert_pem_{};
-    SecretBytes tls_client_key_pem_{};
-    SecretBytes sensor_bindkey_{};
-    SecretBytes wifi_password_{};
+    SecretBytes<kPasswordMax> mqtt_password_{};
+    SecretBytes<kPemMax> tls_ca_pem_{};
+    SecretBytes<kPemMax> tls_client_cert_pem_{};
+    SecretBytes<kPemMax> tls_client_key_pem_{};
+    SecretBytes<kBindkeySize> sensor_bindkey_{};
+    SecretBytes<kPasswordMax> wifi_password_{};
+    bool use_certificate_bundle_{false};
     bool ready_{false};
 };
+
+static_assert(sizeof(DeviceConfig) <= kDeviceConfigBudget, "DeviceConfig exceeds RAM budget");
 
 ProvisionError validate(const ProvisioningInput &input);
 ProvisionError validate_pair(const DeviceConfig &left, const DeviceConfig &right);
@@ -185,16 +234,17 @@ class BoardRegistry {
   public:
     ProvisionError add(const DeviceConfig &config);
     std::size_t size() const { return size_; }
-    const DeviceConfig *at(std::size_t index) const;
+    const PublicIdentity *at(std::size_t index) const;
 
   private:
-    const DeviceConfig *boards_[kMaxBoards]{};
+    PublicIdentity boards_[kMaxBoards]{};
     std::size_t size_{0};
 };
 
 struct HealthPolicy {
     Millis scan_stall_ms{15000};
-    Millis sensor_stale_ms{120000};
+    // Provisional until Phase 1 measures MCCGQ02HL advertisement cadence.
+    Millis sensor_stale_ms{kProvisionalSensorStaleMs};
     Millis heartbeat_ms{5000};
     Millis watchdog_timeout_ms{10000};
 };
@@ -215,6 +265,9 @@ struct HealthSnapshot {
     Millis now_ms{0};
 };
 
+// Single-owner object. Call tick/note/start from one task. BLE callbacks must
+// only post work to that task. A stalled scanner stops watchdog feeds so the
+// supervisor can recover; stale sensors and offline links do not.
 class DeviceHealth {
   public:
     DeviceHealth(const DeviceConfig &config, Clock &clock, Watchdog &watchdog,

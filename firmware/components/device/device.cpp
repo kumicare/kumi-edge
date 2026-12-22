@@ -67,6 +67,22 @@ bool secret_ok(BytesView view, std::size_t max_size) {
     return !view_empty(view) && view.size <= max_size && !all_zero(view);
 }
 
+bool contains_bytes(BytesView haystack, const char *needle) {
+    const std::size_t n = std::strlen(needle);
+    if (view_empty(haystack) || n == 0 || haystack.size < n)
+        return false;
+    for (std::size_t i = 0; i + n <= haystack.size; ++i) {
+        if (std::memcmp(haystack.data + i, needle, n) == 0)
+            return true;
+    }
+    return false;
+}
+
+bool pem_shape_ok(BytesView view) {
+    return !view_empty(view) && view.size <= kPemMax && contains_bytes(view, "-----BEGIN ") &&
+           contains_bytes(view, "-----END ");
+}
+
 Millis nonzero(Millis value) { return value == 0 ? 1 : value; }
 
 bool append(char *out, std::size_t capacity, int &used, const char *text) {
@@ -78,6 +94,19 @@ bool append(char *out, std::size_t capacity, int &used, const char *text) {
         return false;
     used += wrote;
     return true;
+}
+
+bool identity_conflict(const PublicIdentity &left, const PublicIdentity &right,
+                       ProvisionError &error) {
+    if (std::strcmp(left.mqtt_client_id, right.mqtt_client_id) == 0) {
+        error = ProvisionError::duplicate_mqtt_client_id;
+        return true;
+    }
+    if (std::strcmp(left.board_id, right.board_id) == 0) {
+        error = ProvisionError::duplicate_board_id;
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -176,6 +205,8 @@ const char *to_string(ProvisionError value) {
         return "missing_board_id";
     case ProvisionError::invalid_board_id:
         return "invalid_board_id";
+    case ProvisionError::invalid_gateway_id:
+        return "invalid_gateway_id";
     case ProvisionError::missing_mqtt_client_id:
         return "missing_mqtt_client_id";
     case ProvisionError::invalid_mqtt_client_id:
@@ -192,10 +223,14 @@ const char *to_string(ProvisionError value) {
         return "invalid_mqtt_port";
     case ProvisionError::missing_mqtt_username:
         return "missing_mqtt_username";
+    case ProvisionError::invalid_mqtt_username:
+        return "invalid_mqtt_username";
     case ProvisionError::missing_mqtt_password:
         return "missing_mqtt_password";
     case ProvisionError::incomplete_tls_client_auth:
         return "incomplete_tls_client_auth";
+    case ProvisionError::missing_tls_ca:
+        return "missing_tls_ca";
     case ProvisionError::invalid_tls_material:
         return "invalid_tls_material";
     case ProvisionError::missing_sensor_bindkey:
@@ -204,6 +239,8 @@ const char *to_string(ProvisionError value) {
         return "invalid_sensor_bindkey";
     case ProvisionError::missing_wifi_ssid:
         return "missing_wifi_ssid";
+    case ProvisionError::invalid_wifi_ssid:
+        return "invalid_wifi_ssid";
     case ProvisionError::missing_wifi_password:
         return "missing_wifi_password";
     case ProvisionError::duplicate_mqtt_client_id:
@@ -230,45 +267,7 @@ BytesView bytes_view(const char *value) {
 
 BytesView bytes_view(const std::uint8_t *data, std::size_t size) { return {data, size}; }
 
-SecretBytes::~SecretBytes() { clear(); }
-
-SecretBytes::SecretBytes(SecretBytes &&other) noexcept {
-    assign(other.view(), kPemMax);
-    other.clear();
-}
-
-SecretBytes &SecretBytes::operator=(SecretBytes &&other) noexcept {
-    if (this != &other) {
-        assign(other.view(), kPemMax);
-        other.clear();
-    }
-    return *this;
-}
-
-bool SecretBytes::assign(BytesView value, std::size_t max_size) {
-    clear();
-    if (view_empty(value) || max_size == 0 || max_size > kPemMax || value.size > max_size)
-        return false;
-    std::memcpy(data_, value.data, value.size);
-    size_ = value.size;
-    return true;
-}
-
-void SecretBytes::clear() {
-    wipe(data_, sizeof(data_));
-    size_ = 0;
-}
-
-bool SecretBytes::equals(BytesView value) const {
-    if (value.size != size_)
-        return false;
-    if (size_ == 0)
-        return view_empty(value);
-    std::uint8_t diff = 0;
-    for (std::size_t i = 0; i < size_; ++i)
-        diff = static_cast<std::uint8_t>(diff | (data_[i] ^ value.data[i]));
-    return diff == 0;
-}
+Millis saturating_age(Millis now, Millis then) { return now > then ? now - then : 0; }
 
 DeviceConfig::~DeviceConfig() { clear(); }
 
@@ -285,12 +284,13 @@ DeviceConfig &DeviceConfig::operator=(DeviceConfig &&other) noexcept {
     std::memcpy(mqtt_username_, other.mqtt_username_, sizeof(mqtt_username_));
     std::memcpy(wifi_ssid_, other.wifi_ssid_, sizeof(wifi_ssid_));
     mqtt_port_ = other.mqtt_port_;
-    mqtt_password_ = static_cast<SecretBytes &&>(other.mqtt_password_);
-    tls_ca_pem_ = static_cast<SecretBytes &&>(other.tls_ca_pem_);
-    tls_client_cert_pem_ = static_cast<SecretBytes &&>(other.tls_client_cert_pem_);
-    tls_client_key_pem_ = static_cast<SecretBytes &&>(other.tls_client_key_pem_);
-    sensor_bindkey_ = static_cast<SecretBytes &&>(other.sensor_bindkey_);
-    wifi_password_ = static_cast<SecretBytes &&>(other.wifi_password_);
+    mqtt_password_ = static_cast<SecretBytes<kPasswordMax> &&>(other.mqtt_password_);
+    tls_ca_pem_ = static_cast<SecretBytes<kPemMax> &&>(other.tls_ca_pem_);
+    tls_client_cert_pem_ = static_cast<SecretBytes<kPemMax> &&>(other.tls_client_cert_pem_);
+    tls_client_key_pem_ = static_cast<SecretBytes<kPemMax> &&>(other.tls_client_key_pem_);
+    sensor_bindkey_ = static_cast<SecretBytes<kBindkeySize> &&>(other.sensor_bindkey_);
+    wifi_password_ = static_cast<SecretBytes<kPasswordMax> &&>(other.wifi_password_);
+    use_certificate_bundle_ = other.use_certificate_bundle_;
     ready_ = other.ready_;
     other.clear();
     return *this;
@@ -308,6 +308,7 @@ void DeviceConfig::clear() {
     tls_client_key_pem_.clear();
     sensor_bindkey_.clear();
     wifi_password_.clear();
+    use_certificate_bundle_ = false;
     ready_ = false;
 }
 
@@ -321,7 +322,7 @@ ProvisionError validate(const ProvisioningInput &input) {
     if (!id_charset_ok(input.mqtt_client_id, kClientIdMax))
         return ProvisionError::invalid_mqtt_client_id;
     if (!view_empty(input.gateway_id) && !id_charset_ok(input.gateway_id, kBoardIdMax))
-        return ProvisionError::invalid_board_id;
+        return ProvisionError::invalid_gateway_id;
     if (input.target == BoardTarget::unset)
         return ProvisionError::missing_target;
     if (input.role == BoardRole::unset)
@@ -332,24 +333,34 @@ ProvisionError validate(const ProvisioningInput &input) {
         return ProvisionError::invalid_mqtt_host;
     if (input.mqtt_port == 0)
         return ProvisionError::invalid_mqtt_port;
-    if (view_empty(input.mqtt_username) || input.mqtt_username.size > kUserMax)
+    if (input.mqtt_port != kDefaultMqttPort && !input.allow_insecure_mqtt_port)
+        return ProvisionError::invalid_mqtt_port;
+    if (view_empty(input.mqtt_username))
         return ProvisionError::missing_mqtt_username;
+    if (input.mqtt_username.size > kUserMax)
+        return ProvisionError::invalid_mqtt_username;
     if (!secret_ok(input.mqtt_password, kPasswordMax))
         return ProvisionError::missing_mqtt_password;
+    const bool have_ca = !view_empty(input.tls_ca_pem);
+    if (!have_ca && !input.use_certificate_bundle)
+        return ProvisionError::missing_tls_ca;
+    if (have_ca && !pem_shape_ok(input.tls_ca_pem))
+        return ProvisionError::invalid_tls_material;
     const bool have_cert = !view_empty(input.tls_client_cert_pem);
     const bool have_key = !view_empty(input.tls_client_key_pem);
     if (have_cert != have_key)
         return ProvisionError::incomplete_tls_client_auth;
-    if ((!view_empty(input.tls_ca_pem) && input.tls_ca_pem.size > kPemMax) ||
-        (have_cert && input.tls_client_cert_pem.size > kPemMax) ||
-        (have_key && input.tls_client_key_pem.size > kPemMax))
+    if ((have_cert && !pem_shape_ok(input.tls_client_cert_pem)) ||
+        (have_key && !pem_shape_ok(input.tls_client_key_pem)))
         return ProvisionError::invalid_tls_material;
     if (view_empty(input.sensor_bindkey))
         return ProvisionError::missing_sensor_bindkey;
     if (input.sensor_bindkey.size != kBindkeySize || all_zero(input.sensor_bindkey))
         return ProvisionError::invalid_sensor_bindkey;
-    if (view_empty(input.wifi_ssid) || input.wifi_ssid.size > kSsidMax)
+    if (view_empty(input.wifi_ssid))
         return ProvisionError::missing_wifi_ssid;
+    if (input.wifi_ssid.size > kSsidMax)
+        return ProvisionError::invalid_wifi_ssid;
     if (!secret_ok(input.wifi_password, kPasswordMax))
         return ProvisionError::missing_wifi_password;
     return ProvisionError::none;
@@ -365,27 +376,31 @@ ProvisionError DeviceConfig::load(const ProvisioningInput &input) {
                    input.mqtt_client_id))
         return ProvisionError::invalid_board_id;
     const TextView gateway = view_empty(input.gateway_id) ? input.board_id : input.gateway_id;
-    if (!copy_text(identity_.gateway_id, sizeof(identity_.gateway_id), gateway) ||
-        !copy_text(mqtt_host_, sizeof(mqtt_host_), input.mqtt_host) ||
-        !copy_text(mqtt_username_, sizeof(mqtt_username_), input.mqtt_username) ||
-        !copy_text(wifi_ssid_, sizeof(wifi_ssid_), input.wifi_ssid))
+    if (!copy_text(identity_.gateway_id, sizeof(identity_.gateway_id), gateway))
+        return ProvisionError::invalid_gateway_id;
+    if (!copy_text(mqtt_host_, sizeof(mqtt_host_), input.mqtt_host))
         return ProvisionError::invalid_mqtt_host;
+    if (!copy_text(mqtt_username_, sizeof(mqtt_username_), input.mqtt_username))
+        return ProvisionError::invalid_mqtt_username;
+    if (!copy_text(wifi_ssid_, sizeof(wifi_ssid_), input.wifi_ssid))
+        return ProvisionError::invalid_wifi_ssid;
     identity_.target = input.target;
     identity_.role = input.role;
     mqtt_port_ = input.mqtt_port;
-    if (!mqtt_password_.assign(input.mqtt_password, kPasswordMax) ||
-        !sensor_bindkey_.assign(input.sensor_bindkey, kBindkeySize) ||
-        !wifi_password_.assign(input.wifi_password, kPasswordMax)) {
+    use_certificate_bundle_ = input.use_certificate_bundle;
+    if (!mqtt_password_.assign(input.mqtt_password) ||
+        !sensor_bindkey_.assign(input.sensor_bindkey) ||
+        !wifi_password_.assign(input.wifi_password)) {
         clear();
         return ProvisionError::missing_mqtt_password;
     }
-    if (!view_empty(input.tls_ca_pem) && !tls_ca_pem_.assign(input.tls_ca_pem, kPemMax)) {
+    if (!view_empty(input.tls_ca_pem) && !tls_ca_pem_.assign(input.tls_ca_pem)) {
         clear();
         return ProvisionError::invalid_tls_material;
     }
     if (!view_empty(input.tls_client_cert_pem) &&
-        (!tls_client_cert_pem_.assign(input.tls_client_cert_pem, kPemMax) ||
-         !tls_client_key_pem_.assign(input.tls_client_key_pem, kPemMax))) {
+        (!tls_client_cert_pem_.assign(input.tls_client_cert_pem) ||
+         !tls_client_key_pem_.assign(input.tls_client_key_pem))) {
         clear();
         return ProvisionError::incomplete_tls_client_auth;
     }
@@ -402,24 +417,23 @@ bool DeviceConfig::format_redacted(char *out, std::size_t capacity) const {
     const int wrote = std::snprintf(
         out, capacity,
         "provisioned=true board_id=%s mqtt_client_id=%s gateway_id=%s target=%s role=%s "
-        "mqtt_host=%s mqtt_port=%u mqtt_username=%s wifi_ssid=%s mqtt_password=redacted "
-        "wifi_password=redacted sensor_bindkey=redacted tls_ca=%s tls_client_cert=%s "
-        "tls_client_key=redacted",
+        "mqtt_host=present mqtt_port=%u mqtt_username=present wifi_ssid=present "
+        "mqtt_password=redacted wifi_password=redacted sensor_bindkey=redacted tls_ca=%s "
+        "tls_client_cert=%s tls_client_key=redacted cert_bundle=%s",
         identity_.board_id, identity_.mqtt_client_id, identity_.gateway_id,
-        to_string(identity_.target), to_string(identity_.role), mqtt_host_,
-        static_cast<unsigned>(mqtt_port_), mqtt_username_, wifi_ssid_,
+        to_string(identity_.target), to_string(identity_.role), static_cast<unsigned>(mqtt_port_),
         tls_ca_pem_.empty() ? "absent" : "present",
-        tls_client_cert_pem_.empty() ? "absent" : "present");
+        tls_client_cert_pem_.empty() ? "absent" : "present",
+        use_certificate_bundle_ ? "present" : "absent");
     return wrote > 0 && static_cast<std::size_t>(wrote) < capacity;
 }
 
 ProvisionError validate_pair(const DeviceConfig &left, const DeviceConfig &right) {
     if (!left.ready() || !right.ready())
         return ProvisionError::missing_board_id;
-    if (std::strcmp(left.identity().mqtt_client_id, right.identity().mqtt_client_id) == 0)
-        return ProvisionError::duplicate_mqtt_client_id;
-    if (std::strcmp(left.identity().board_id, right.identity().board_id) == 0)
-        return ProvisionError::duplicate_board_id;
+    ProvisionError error = ProvisionError::none;
+    if (identity_conflict(left.identity(), right.identity(), error))
+        return error;
     return ProvisionError::none;
 }
 
@@ -429,16 +443,16 @@ ProvisionError BoardRegistry::add(const DeviceConfig &config) {
     if (size_ >= kMaxBoards)
         return ProvisionError::registry_full;
     for (std::size_t i = 0; i < size_; ++i) {
-        const ProvisionError error = validate_pair(*boards_[i], config);
-        if (error != ProvisionError::none)
+        ProvisionError error = ProvisionError::none;
+        if (identity_conflict(boards_[i], config.identity(), error))
             return error;
     }
-    boards_[size_++] = &config;
+    boards_[size_++] = config.identity();
     return ProvisionError::none;
 }
 
-const DeviceConfig *BoardRegistry::at(std::size_t index) const {
-    return index < size_ ? boards_[index] : nullptr;
+const PublicIdentity *BoardRegistry::at(std::size_t index) const {
+    return index < size_ ? &boards_[index] : nullptr;
 }
 
 DeviceHealth::DeviceHealth(const DeviceConfig &config, Clock &clock, Watchdog &watchdog,
@@ -488,14 +502,15 @@ void DeviceHealth::refresh(Millis now) {
             scanner_ == ScannerHealth::unknown ? ScannerHealth::unknown : ScannerHealth::stopped;
     } else {
         const Millis origin = have_scan_ ? last_scan_ms_ : started_scan_ms_;
-        scanner_ = (now - origin >= policy_.scan_stall_ms) ? ScannerHealth::stalled
-                                                           : ScannerHealth::scanning;
+        scanner_ = saturating_age(now, origin) >= policy_.scan_stall_ms ? ScannerHealth::stalled
+                                                                        : ScannerHealth::scanning;
     }
     if (!have_sensor_)
         sensor_ = SensorFreshness::unknown;
     else
-        sensor_ = (now - last_sensor_ms_ >= policy_.sensor_stale_ms) ? SensorFreshness::stale
-                                                                     : SensorFreshness::fresh;
+        sensor_ = saturating_age(now, last_sensor_ms_) >= policy_.sensor_stale_ms
+                      ? SensorFreshness::stale
+                      : SensorFreshness::fresh;
 }
 
 void DeviceHealth::tick() {
@@ -504,9 +519,11 @@ void DeviceHealth::tick() {
         watchdog_.arm(policy_.watchdog_timeout_ms);
         watchdog_armed_ = true;
     }
-    watchdog_.feed();
     refresh(now);
-    if (!have_heartbeat_ || now - last_heartbeat_ms_ >= policy_.heartbeat_ms) {
+    // Stalled scan is a supervised-work failure. Stop feeding so TWDT can recover.
+    if (scanner_ != ScannerHealth::stalled)
+        watchdog_.feed();
+    if (!have_heartbeat_ || saturating_age(now, last_heartbeat_ms_) >= policy_.heartbeat_ms) {
         last_heartbeat_ms_ = now;
         have_heartbeat_ = true;
     }
@@ -535,14 +552,16 @@ HealthSnapshot DeviceHealth::snapshot() const {
 bool DeviceHealth::heartbeat_due() const {
     if (!have_heartbeat_)
         return true;
-    return clock_.monotonic_ms() - last_heartbeat_ms_ >= policy_.heartbeat_ms;
+    return saturating_age(clock_.monotonic_ms(), last_heartbeat_ms_) >= policy_.heartbeat_ms;
 }
 
 bool format_snapshot(const HealthSnapshot &snapshot, char *out, std::size_t capacity) {
     if (!out || capacity == 0)
         return false;
-    const Millis scan_age = snapshot.have_scan ? snapshot.now_ms - snapshot.last_scan_ms : 0;
-    const Millis sensor_age = snapshot.have_sensor ? snapshot.now_ms - snapshot.last_sensor_ms : 0;
+    const Millis scan_age =
+        snapshot.have_scan ? saturating_age(snapshot.now_ms, snapshot.last_scan_ms) : 0;
+    const Millis sensor_age =
+        snapshot.have_sensor ? saturating_age(snapshot.now_ms, snapshot.last_sensor_ms) : 0;
     const int wrote = std::snprintf(
         out, capacity,
         "board_id=%s mqtt_client_id=%s gateway_id=%s target=%s role=%s scanner=%s sensor=%s "
