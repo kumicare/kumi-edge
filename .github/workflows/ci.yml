@@ -41,10 +41,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install platformio==6.2.0
-      - name: Build probe and check 1 MiB app partition
-        run: |
-          pio run -d firmware/ble_probe -e ${{ matrix.board }}
-          test "$(stat -c %s firmware/ble_probe/.pio/build/${{ matrix.board }}/firmware.bin)" -le 1048576
+      - name: Compile probe and module harnesses, enforce app size
+        run: bash scripts/build_ci.sh ${{ matrix.board }}
   ownership:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
