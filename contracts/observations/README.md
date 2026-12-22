@@ -51,6 +51,11 @@ fixed time bucket as sensor identity or as a logical transition key.
 A later identical BLE advertisement is a new reception if the gateway stores
 it separately; reconciliation still collapses it by frame digest.
 
+No field identifies a logical transition. The first counter of a transition can
+still change when an earlier frame of the same state arrives late. The center
+therefore creates its own transition ID, keeps it for the life of the
+transition, and uses it as the notification key.
+
 ## Record fields
 
 Required fields are listed in
@@ -89,8 +94,10 @@ never create care notifications.
 Xiaomi door sensors re-advertise. The 8-bit counter and digest change even
 when the contact state does not.
 
-- **Same digest** means the same authenticated frame. Dual reception and
-  identical repeats collapse to one frame group.
+- **Same digest** in one sensor epoch means the same authenticated frame. Dual
+  reception and identical repeats collapse to one frame group. The digest
+  covers only the frame content and its counters, so a sensor that restarts its
+  counter can produce an old digest again. Digests are unique per epoch only.
 - **Different digest and a changed `eventType`** is a new logical transition,
   even if the two receptions are milliseconds apart. Rapid
   OPEN → CLOSED → OPEN is three transitions.
@@ -100,6 +107,9 @@ when the contact state does not.
 
 A missed opposite transition between two same-state frames cannot be
 reconstructed from those two frames alone. Missing events never imply safety.
+In this case OPEN, a missed CLOSED and OPEN count as one opening, also after
+hours. Issue #12 must measure how long the sensor repeats a state and whether it
+sends while idle. Do not add a time rule before that.
 
 ## Reset, wrap and late replay
 
@@ -116,10 +126,21 @@ reconstructed from those two frames alone. Missing events never imply safety.
   If those intervals touch or overlap, the batch is `AMBIGUOUS` and
   `currentState` stays null. If any record is unsynced, a full combined
   counter span of `RESET_GAP` or more frames is also `AMBIGUOUS`; adjacent
-  gaps alone must not hide that span. Counters from different epochs must
+  gaps alone must not hide that span. This last rule is for a batch without
+  receipt times. The center has more evidence, see
+  [Rules for the center](#rules-for-the-center). Counters from different epochs must
   not be compared as one series. The first authenticated frame of a
   confirmed new epoch is a new logical transition even if `eventType` is
   unchanged.
+- **Repeated digest across a reset.** Equal digests belong to two epochs only
+  if a reset is proven between them and the later reception is more than
+  `CLOCK_TOLERANCE` (60 s) after the end of the earlier epoch. Otherwise it may
+  be one frame heard through two clocks, which is `AMBIGUOUS`.
+- **Restart from a low counter.** A rollback of fewer than `RESET_GAP` frames is
+  normally a late older frame. If the lower counter was received more than
+  `CLOCK_TOLERANCE` later than a higher one, it is not late: the sensor
+  restarted or a clock is wrong. This is `AMBIGUOUS`, never a silent late
+  record. Records are accepted again when the counter passes the old value.
 - **Gateway reboot.** A new `bootId` resets gateway `sequence` only. Sensor
   counters continue to identify the door epoch.
 - **Out of order.** Arrival order is not event order. Reorder by sensor
@@ -139,7 +160,7 @@ schema-valid observation-v1 records. It returns:
 | --- | --- |
 | `OK` | Records classified; `currentState` is the newest logical transition |
 | `CONFLICT` | Same `observationId` with different payload, the same digest decoded as two different events, or mixed `deviceId` values in one batch |
-| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing, including an unsynced or uncorroborated counter rollback |
+| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing, including an unsynced or uncorroborated counter rollback, or a lower counter that is clearly later |
 
 The first valid observation of a transition is enough to form that
 transition. The reconciler does not wait for the other board. A second board
@@ -154,6 +175,58 @@ Reconcile one logical `deviceId` at a time. A mixed-sensor batch is rejected.
 Gateway coverage is keyed by `deviceId`, epoch, `eventType` and the
 combined counter so two transitions in one 256-frame window, or a later
 epoch that reuses a counter, keep distinct coverage.
+
+## Rules for the center
+
+The batch model above may withdraw its answer when more records arrive. The
+center cannot withdraw a sent message. It applies records one at a time, in one
+timeline per `deviceId` and `source`. The reference is
+`tests/observations/timeline.py`.
+
+**Receipt time.** The center knows when it received each record. This is never
+an event time, but the frame cannot have been heard later. A stored frame without
+a `SYNCED` reception counts as "received no later than its receipt time". A
+`SYNCED` time more than `CLOCK_TOLERANCE` after receipt is treated as `UNSYNCED`.
+
+**Epoch.** A record joins the current epoch when its counter order agrees with
+its reception order for every stored frame that is `RESET_GAP` or more away:
+
+- `SYNCED`: a lower stored frame must be earlier and a higher one later. A
+  stored frame without a `SYNCED` reception does not count against a record that
+  is within `RESET_GAP` of the highest counter of the epoch.
+- `SYNCED`, `RESET_GAP` or more below the highest counter and later than the
+  whole epoch: a reset, so a new epoch.
+- `SYNCED` and not later than the end of the previous epoch: the same rules
+  apply to that epoch. A record from before the first frame of an epoch can also
+  form an earlier epoch of its own.
+- `UNSYNCED`: the counter must be within `RESET_GAP` of the highest counter of the
+  current epoch, and `RESET_GAP` or more above every earlier epoch.
+- Anything else is `AMBIGUOUS`. The center never re-splits a stored epoch.
+
+One old `UNSYNCED` record therefore cannot make the whole history ambiguous.
+
+**Outcome.** Inside an epoch, compare with the neighbours by combined counter:
+
+| Outcome | Case | New transitions |
+| --- | --- | --- |
+| `DUPLICATE` | Same `observationId` and payload | 0 |
+| `SAME_FRAME` | Same digest, only more gateway coverage | 0 |
+| `REFRESH` | A neighbour has the same type. Also when the new frame is the earliest of the transition | 0 |
+| `NEW_TRANSITION` | No neighbour has the same type | 1 |
+| `NEW_TRANSITION` | An opposite frame inside a stored transition. The frames after it become a transition of their own | 2 |
+| `CONFLICT`, `AMBIGUOUS` | As in the table above. No stored transition changes | 0 |
+
+A transition ID never changes and is never removed. Only a new transition may
+create a notification. It is late if a newer frame was already stored; a split
+marks both new transitions late.
+
+After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null) until a frame
+newer than all stored ones is accepted. A rejected record is never compared with
+later records, so it cannot block them.
+
+**Known limit.** After a restart that no `SYNCED` record shows, an `UNSYNCED`
+frame with a counter near the old one cannot be recognised and is ordered by its
+counter.
 
 ## Offline identity limits
 
@@ -209,6 +282,16 @@ transition for the household.
 | `repeat-vs-fast` | Same-state refresh versus a later real transition |
 | `reset-wrap` | Counter wrap, then a sensor epoch reset |
 | `late-replay` | Older CLOSED arriving after a newer OPEN |
+| `neighbour-repeats` | Each board heard a different repeat, the earlier one arrives last |
+| `late-split` | A late CLOSED splits one stored OPEN into two |
+| `unsynced-history` | One old UNSYNCED record: batch ambiguous, center continues |
+| `reset-repeated-digest` | The same digest before and after a reset |
+| `low-restart` | A lower counter with a clearly later time |
+| `missed-opposite` | Both boards missed a CLOSED between two OPEN frames |
+
+`expect` is the result of the batch model. `receivedAt` and `expectCenter` are the
+input and result of the center model. They differ for ambiguous and conflicting
+traces, because the center keeps transitions that it already announced.
 
 All identifiers, digests and timestamps are synthetic. Fixtures contain no
 raw BLE captures, credentials or household data.
