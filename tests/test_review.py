@@ -16,6 +16,16 @@ class PeerReview(TestCase):
         return dict(user=dict(login=login), body=f"Kumi peer review v1\nReviewer: {self.session}\n"
                     f"Reviewed-Commit: {self.sha}\nResult: {result}\n\nTests and findings")
 
+    def test_gemini_review_is_independent_and_revision_bound(self):
+        self.assertTrue(review.allowed(42, "gemini", "claude"))
+        self.assertTrue(review.allowed(42, "grok", "gemini"))
+        self.assertFalse(review.allowed(42, "gemini", "gemini"))
+        self.assertFalse(review.allowed(17, "grok", "gemini"))
+        self.session = self.session.replace("claude-", "gemini-")
+        comments = [self.comment()]
+        self.assertEqual(review.verdict(comments, self.session, self.sha), "PASS")
+        self.assertEqual(review.verdict(comments, self.session, "2" * 40), "PENDING")
+
     def test_cross_agent_only(self):
         self.assertFalse(review.allowed(21, 'dot', 'dot'))
         self.assertFalse(review.allowed(16, 'grok', 'dot'))
