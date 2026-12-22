@@ -23,7 +23,8 @@ import sys
 ROOT = Path('/opt/kumi-care/mosquitto')
 CONTAINER = 'kumi-care-mosquitto'
 HOST = 'kumi.kumiland.cloud'
-PORT = 8883
+PORT = 8883  # boards
+BACKEND_PORT = 8884  # kumi-center, loopback only
 HOME_ID = 'main'
 DEVICE_ID = 'front-door'
 OLD_TOPIC = 'care/v1/home/main/device/front-door/event'
@@ -103,6 +104,14 @@ def with_rule(acl, gateway):
     return f'{acl.rstrip()}\n\nuser {gateway}\ntopic write {topic(gateway)}\n'
 
 
+def only_expected_rule(acl, gateway):
+    """True if this gateway has its one rule and no `pattern` applies to every account."""
+    try:
+        return without_rule(acl, gateway) != acl and not re.search(r'^\s*pattern\b', acl, re.M)
+    except Refused:
+        return False
+
+
 def reload_broker():
     names = subprocess.run(['docker', 'ps', '--format', '{{.Names}}'], check=True,
                            capture_output=True, text=True).stdout.split()
@@ -154,57 +163,91 @@ def change(action, gateway):
 
 
 # Runs in a throwaway container. Passwords arrive on stdin and stay in its memory.
+# Readers leave a persistent session first, so nothing depends on timing, and collect it
+# afterwards. They use the loopback listener, which keeps their client IDs. Writers use the
+# board listener and offer the client ID of kumi-center's stand-in: if the broker accepted
+# that ID, the stand-in would lose its session and every "reaches care-backend" line fails.
 CHECK = r'''
 set -eu
 umask 077
-broker="-V 5 -q 1 -h $HOST -p $PORT --cafile /tmp/ca.crt"
+common="-V 5 -q 1 -h $HOST --cafile /tmp/ca.crt"
 printf '%s' "$CA" > /tmp/ca.crt
-mkdir /tmp/backend
-read -r password
-printf -- '-u care-backend\n-P %s\n' "$password" > /tmp/backend/mosquitto_sub
-XDG_CONFIG_HOME=/tmp/backend mosquitto_sub $broker -t "$READ" -F 'read %t %p' -W 12 &
-sleep 3
-while read -r id password; do
-  mkdir "/tmp/$id"
-  printf -- '-u %s\n-P %s\n' "$id" "$password" > "/tmp/$id/mosquitto_pub"
-  for topic in $(echo "$TOPICS" | sed "s/GATEWAY/$id/"); do
-    if out=$(XDG_CONFIG_HOME="/tmp/$id" mosquitto_pub $broker -t "$topic" -m "acl-check-$id" 2>&1)
+users=''
+while read -r user password; do
+  mkdir "/tmp/$user"
+  for tool in pub sub; do
+    printf -- '-u %s\n-P %s\n' "$user" "$password" > "/tmp/$user/mosquitto_$tool"
+  done
+  users="$users $user"
+done
+reader() {
+  user=$1; shift
+  filters="-t # -t \$SYS/#"
+  [ "$user" != care-backend ] || filters="-t $READ"
+  XDG_CONFIG_HOME="/tmp/$user" mosquitto_sub $common -p "$BACKEND_PORT" -i "acl-check-$user" -c $filters "$@"
+}
+for user in $users; do
+  if reader "$user" -x 60 -E >/dev/null 2>&1; then echo "subscribed $user"; fi
+done
+for user in $users; do
+  [ "$user" != care-backend ] || continue
+  for topic in $(echo "$TOPICS" | sed "s/GATEWAY/$user/g"); do
+    if out=$(XDG_CONFIG_HOME="/tmp/$user" mosquitto_pub $common -p "$PORT" -i acl-check-care-backend \
+        -t "$topic" -m "acl-check-$user" 2>&1)
     then code=0; else code=$?; fi
     case "$out" in *'ot authorized'*) result=denied;; '') result=accepted;; *) result=error;; esac
     [ "$code" = 0 ] || [ "$result" = denied ] || result=error
-    echo "write $id $topic $result"
+    echo "write $user $topic $result"
   done
 done
-wait || true
+for user in $users; do
+  if reader "$user" -x 0 -W 3 -F "read $user %t %p" 2>/dev/null; then code=0; else code=$?; fi
+  echo "listened $user $code"  # 27: connected and waited until the timeout
+done
 '''
 
 
 def check(gateways):
-    other, wrong = topic('gateway-not-this-one'), []
-    lines = [read_env(ROOT / 'admin/backend.env')['MQTT_PASSWORD']]
-    lines += [f"{g} {read_env(ROOT / f'admin/{g}.env')['MQTT_PASSWORD']}" for g in gateways]
-    image = read_env(ROOT / '.env')['MOSQUITTO_IMAGE']
-    env = {'HOST': HOST, 'PORT': PORT, 'CA': (ROOT / 'ca/ca.crt').read_text(),
+    """Prints one line per rule and board. Every rule needs positive evidence to pass."""
+    accounts = {'care-backend': 'backend', **{gateway: gateway for gateway in gateways}}
+    secrets_in = ''.join(f"{user} {read_env(ROOT / f'admin/{name}.env')['MQTT_PASSWORD']}\n"
+                         for user, name in accounts.items())
+    denied = {'topic of another board': topic('gateway-not-this-one'),
+              'other device': f'{topic("GATEWAY")}-other',
+              'old v1 topic': OLD_TOPIC}
+    env = {'HOST': HOST, 'PORT': PORT, 'BACKEND_PORT': BACKEND_PORT,
+           'CA': (ROOT / 'ca/ca.crt').read_text(),
            'READ': f'care/observation/v1/home/{HOME_ID}/gateway/+/device/+',
-           'TOPICS': f"{topic('GATEWAY')} {other} {OLD_TOPIC}"}
+           'TOPICS': ' '.join([topic('GATEWAY'), *denied.values()])}
     command = ['docker', 'run', '--rm', '-i', '--pull=never', '--network', 'host', '--read-only',
                '--tmpfs', '/tmp', '--add-host', f'{HOST}:127.0.0.1', '--entrypoint', 'sh']
     for name, value in env.items():
         command += ['-e', f'{name}={value}']
-    seen = subprocess.run(command + [image, '-c', CHECK], input='\n'.join(lines) + '\n',
-                          capture_output=True, text=True, timeout=60).stdout.splitlines()
+    seen = subprocess.run(command + [read_env(ROOT / '.env')['MOSQUITTO_IMAGE'], '-c', CHECK],
+                          input=secrets_in, capture_output=True, text=True, timeout=120
+                          ).stdout.splitlines()
+    acl = (ROOT / 'config/acl').read_text()
+
+    delivered = {g: f'read care-backend {topic(g)} acl-check-{g}' in seen for g in gateways}
+    passed = True
     for gateway in gateways:
-        for name, line in (
-                ('own topic accepted', f'write {gateway} {topic(gateway)} accepted'),
-                ('own topic reaches care-backend', f'read {topic(gateway)} acl-check-{gateway}'),
-                ('topic of another board denied', f'write {gateway} {other} denied'),
-                ('old v1 topic denied', f'write {gateway} {OLD_TOPIC} denied')):
-            print('PASS' if line in seen else 'FAIL', gateway, name)
-            if line not in seen:
-                wrong.append(line)
-    if wrong:
+        results = {
+            'acl file has exactly the expected rule': only_expected_rule(acl, gateway),
+            'own topic accepted': f'write {gateway} {topic(gateway)} accepted' in seen,
+            'own topic reaches care-backend': delivered[gateway],
+            # Valid only if the messages existed and this board really listened.
+            'reads nothing': (all(delivered.values()) and f'subscribed {gateway}' in seen
+                              and f'listened {gateway} 27' in seen
+                              and not any(line.startswith(f'read {gateway} ') for line in seen))}
+        for name, target in denied.items():
+            target = target.replace('GATEWAY', gateway)
+            results[f'{name} denied'] = f'write {gateway} {target} denied' in seen
+        for name, good in results.items():
+            print('PASS' if good else 'FAIL', gateway, name)
+            passed = passed and good
+    if not passed:
         print('Inspect: sudo docker logs --since 5m ' + CONTAINER)
-    return not wrong
+    return passed
 
 
 def main(argv=None):

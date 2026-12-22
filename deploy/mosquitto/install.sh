@@ -12,8 +12,8 @@ client_dir=/home/che/.config/kumi-care
   echo 'Existing deployment/client files found; refusing to overwrite.' >&2; exit 1;
 }
 [[ $(id -u che) -eq 1000 ]] || { echo 'Unexpected service operator.' >&2; exit 1; }
-if ss -lntH | awk '{print $4}' | grep -Eq ':8883$'; then
-  echo 'Port 8883 is already occupied.' >&2; exit 1
+if ss -lntH | awk '{print $4}' | grep -Eq ':888[34]$'; then
+  echo 'Port 8883 or 8884 is already occupied.' >&2; exit 1
 fi
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2 openssl
@@ -55,10 +55,8 @@ import pathlib, secrets, sys
 root = pathlib.Path(sys.argv[1])
 subscriber = secrets.token_hex(32)
 (root / 'config/passwords').write_text(f'care-backend:{subscriber}\n')
-common = 'MQTT_HOST=kumi.kumiland.cloud\nMQTT_PORT=8883\n'
-(root / 'admin/backend.env').write_text(common + f'MQTT_USERNAME=care-backend\nMQTT_PASSWORD={subscriber}\n')
-# Separate local-only subscriber profile for mosquitto_sub acceptance testing.
-(root / 'admin/mosquitto_sub').write_text(f'-h kumi.kumiland.cloud\n-p 8883\n-u care-backend\n-P {subscriber}\n--cafile /mosquitto/ca.crt\n')
+# 8884 is the loopback listener; kumi-center must resolve the name to 127.0.0.1.
+(root / 'admin/backend.env').write_text(f'MQTT_HOST=kumi.kumiland.cloud\nMQTT_PORT=8884\nMQTT_USERNAME=care-backend\nMQTT_PASSWORD={subscriber}\n')
 PY
 # Convert plaintext password file to salted hashes before starting the broker.
 docker run --rm --network none --user 0:0 \

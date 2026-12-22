@@ -8,7 +8,7 @@
 | 檔案                | 用途                                                  |
 | ------------------- | ----------------------------------------------------- |
 | compose.yaml        | digest-pinned image、重啟策略、資源限制與持久化掛載   |
-| mosquitto.conf      | TLS 8883、認證、事件大小與佇列限制                    |
+| mosquitto.conf      | 兩個 TLS listener、認證、事件大小與佇列限制           |
 | acl                 | 每塊板子只寫自己的 topic，後端只讀                    |
 | gateway_account.py  | 新增、輪替、撤銷、檢查板子帳號                        |
 | install.sh          | 全新 VPS 初次安裝；遇既有資料拒絕覆蓋；不啟動 broker  |
@@ -22,13 +22,32 @@
 | `care-backend`           | 只讀 `care/observation/v1/home/main/gateway/+/device/+`；回退期間另可讀 v1 topic |
 
 - 舊的 `door-sensor`（Mac bridge）沒有任何規則，沒有帳號能寫 v1 topic。
-- 板子的 username、client ID、gatewayId 相同。兩塊板子不可共用 client ID，也不可使用 kumi-center 的
-  client ID：broker 不檢查 client ID 歸屬。冒用者讀不到資料，但會踢掉對方，並讓 kumi-center 佇列中的訊息遺失。
 - **訂閱成功不代表有讀取權限。** Mosquitto 2.1.4 對 ACL 不允許的訂閱仍回覆 granted，之後不送任何訊息，所以
   kumi-center 可能顯示 UP 卻收不到資料。只能用下方的 `check` 或實際收到的訊息確認。
-- 只監聽 IPv4 TLS 8883，禁止匿名。Host networking 讓 UFW INPUT 規則生效；Hostinger 外層防火牆需另外確認。
+- 禁止匿名，沒有明文 listener。Host networking 讓 UFW INPUT 規則生效；Hostinger 外層防火牆需另外確認。
 - 後端密碼在 root-only `admin/backend.env`，板子密碼在 root-only `admin/{gatewayId}.env`。CA 私鑰只留在 VPS
   `ca/ca.key`。`/home/che/.config/kumi-care/ca.crt` 是公開憑證，板子必須信任它。
+
+### 兩個 listener
+
+| Listener         | 使用者                          | Client ID                         |
+| ---------------- | ------------------------------- | --------------------------------- |
+| `0.0.0.0:8883`   | 板子；回退時的舊版 kumi-center  | broker 一律換成 username          |
+| `127.0.0.1:8884` | 同一台 VPS 上的新版 kumi-center | 保留 kumi-center 自己的 client ID |
+
+- 在 8883，帳號只能使用自己的 session。拿到一塊板子的密碼，也踢不掉另一塊板子或 kumi-center，
+  也動不到 kumi-center 佇列中的訊息。
+- 板子的 `mqtt_client_id` 不影響 broker，仍請設成 gatewayId，和 log 顯示的名稱一致。
+- 兩個裝置共用同一個帳號會互相踢掉對方，所以每塊板子要有自己的帳號。
+- 兩個 listener 用同一張憑證，所以 kumi-center 必須用 `kumi.kumiland.cloud` 連 8884，並把這個名稱指到本機。
+  kumi-center 的 compose.yaml 需要：
+
+  ```yaml
+  extra_hosts:
+    - "kumi.kumiland.cloud:127.0.0.1"
+  ```
+
+- Listener 設定不會隨 SIGHUP 重新載入，修改後要重啟 broker。
 
 ## 板子帳號操作
 
@@ -52,8 +71,15 @@ sudo python3 gateway_account.py revoke gateway-a   # 刪除帳號、ACL 規則�
 sudo python3 gateway_account.py check gateway-a gateway-b
 ```
 
-必須全部 PASS（每塊板子 4 項）。它用真實帳號送出 `acl-check-…` 測試訊息，所以**只能在 kumi-center
-停止時執行**；新版 kumi-center 連過線之後，測試訊息會留在它的佇列並被隔離。
+必須全部 PASS（每塊板子 7 項）。它確認：
+
+- 板子能寫自己的 topic，後端收得到；寫別塊板子、其他裝置和舊 v1 topic 都被拒絕。
+- 板子訂閱 `#` 與 `$SYS/#` 後什麼都沒收到，而同一批訊息後端有收到。
+- 板子冒用後端的 client ID 時，後端的 session 不受影響。
+- ACL 檔中該板子只有預期的那一條規則。沒有流量的 topic 只能靠這一項發現。
+
+它用真實帳號送出 `acl-check-…` 測試訊息，所以**只能在 kumi-center 停止時執行**；新版 kumi-center
+連過線之後，測試訊息會留在它的佇列並被隔離。執行期間，已連線的板子會短暫斷線後重連。
 
 ### 把密碼放進板子
 
@@ -85,20 +111,24 @@ pbcopy < /dev/null   # 貼上後清除；剪貼簿歷史工具要另外清
    sudo docker ps -a --format '{{.Names}}  {{.Status}}'
    ```
 
-2. 把本目錄的 `acl` 與 `gateway_account.py` 放到 `/home/che/kumi-care-deploy/`。執行 `sudo -s` 進入 root shell
-   （第 2 到 4 步都在裡面），備份後換上新 ACL，並移除停用的帳號：
+2. 把本目錄的 `acl`、`mosquitto.conf` 與 `gateway_account.py` 放到 `/home/che/kumi-care-deploy/`。執行 `sudo -s`
+   進入 root shell（第 2 到 4 步都在裡面），備份後換上新設定，並移除停用的帳號：
 
    ```sh
    cd /opt/kumi-care/mosquitto
    cp -a config config.before-gateways
+   cp -p admin/backend.env admin/backend.env.before-gateways
    install -o 1883 -g 1883 -m 640 /home/che/kumi-care-deploy/acl config/acl
+   install -o 1883 -g 1883 -m 640 /home/che/kumi-care-deploy/mosquitto.conf config/mosquitto.conf
    sed -i -e '/^door-sensor:/d' -e '/^care-observer:/d' config/passwords
+   sed -i 's/^MQTT_PORT=.*/MQTT_PORT=8884/' admin/backend.env   # 新版 kumi-center 從這裡取得 port
    python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-a
    python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-b
-   ls -ln config   # acl 與 passwords 必須是 1883 1883、-rw-r-----
+   ls -ln config   # acl、mosquitto.conf、passwords 必須是 1883 1883、-rw-r-----
    ```
 
-3. 移開舊佇列。不移開的話，之後回退到舊 kumi-center 時，舊事件仍可能送到 LINE：
+3. 移開舊佇列。舊事件存在 client ID `kumi-center-main-v1` 之下，回退版在 8883 讀不到它；移開是第二層保護，
+   避免之後連 broker 設定也回退時，舊事件送到 LINE：
 
    ```sh
    mv data data.before-gateways
@@ -110,28 +140,39 @@ pbcopy < /dev/null   # 貼上後清除；剪貼簿歷史工具要另外清
    ```sh
    docker compose up -d
    docker logs --since 1m kumi-care-mosquitto
+   ss -lnt | grep ':888[34]'   # 必須是 0.0.0.0:8883 與 127.0.0.1:8884
    docker exec kumi-care-mosquitto mosquitto -h | head -1   # 測試過的版本是 2.1.4
    python3 /home/che/kumi-care-deploy/gateway_account.py check gateway-a gateway-b
    ```
 
-5. 部署新版 kumi-center（使用新的 MQTT client ID），用 synthetic 資料確認兩塊板子的紀錄都存入且沒有 LINE 通知，再接上板子。
+5. 部署新版 kumi-center：client ID `kumi-center-main-v2`、port 8884、上述 `extra_hosts`。確認它連到正確的
+   listener；沒有結果就停止部署，因為連到 8883 會和回退版共用 session：
+
+   ```sh
+   docker logs --since 5m kumi-care-mosquitto | grep 'as kumi-center-main-v2'
+   ```
+
+   接著用 synthetic 資料確認兩塊板子的紀錄都存入且沒有 LINE 通知，再接上板子。
 
 全新 VPS：把整個目錄放到 `/home/che/kumi-care-deploy/`，執行 `sudo bash install.sh`，再從第 4 步開始。
 
 ## 回退
 
-- **只回退 kumi-center**：先停新版，再用舊 client ID 啟動舊版。Broker 不用改，`acl` 保留了 v1 讀取規則。這段期間沒有門的通知。
+- **只回退 kumi-center**：先停新版，再用原本的設定（port 8883、舊 client ID）啟動舊版。Broker 不用改，`acl` 保留了
+  v1 讀取規則。舊版在 8883 使用名為 `care-backend` 的 session，不會動到新版的佇列；新版回來後會收到期間的紀錄
+  （上限 1000 筆）。這段期間沒有門的通知。
 - **回退 broker 設定**：先停 kumi-center 與 broker，再以 root 執行下列指令。這會恢復 `door-sensor`，並移除板子帳號。
 
   ```sh
   cd /opt/kumi-care/mosquitto
   docker compose stop
   mv config config.gateways && cp -a config.before-gateways config
+  cp -p admin/backend.env.before-gateways admin/backend.env
   docker compose up -d
   ```
 
 - **回退期結束後**：刪除 `acl` 中這一行（repo 與 VPS 都要），再執行 `gateway_account.py add gateway-a` 重新載入。
-  確認後刪除 `config.before-gateways` 與 `data.before-gateways`。
+  確認後刪除 `config.before-gateways`、`data.before-gateways` 與 `admin/backend.env.before-gateways`。
 
   ```text
   topic read care/v1/home/main/device/+/event

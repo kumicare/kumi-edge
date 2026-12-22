@@ -55,6 +55,21 @@ class AclFile(TestCase):
         for text in ('hermes', 'door-sensor', 'compose up', 'docker start'):
             self.assertNotIn(text, installer)
 
+    def test_only_the_board_listener_replaces_client_ids(self):
+        lines = (DEPLOY / 'mosquitto.conf').read_text().splitlines()
+        listeners = {}
+        for line in lines:
+            if line.startswith('listener '):
+                options = listeners[line] = []
+            elif listeners:
+                options.append(line)
+        self.assertEqual(list(listeners), [f'listener {account.PORT} 0.0.0.0',
+                                           f'listener {account.BACKEND_PORT} 127.0.0.1'])
+        boards, backend = listeners.values()
+        self.assertIn('use_username_as_clientid true', boards)
+        self.assertNotIn('use_username_as_clientid true', backend)
+        self.assertIn('allow_anonymous false', lines)
+
 
 class AccountScript(TestCase):
     def setUp(self):
@@ -179,6 +194,18 @@ class AccountScript(TestCase):
         with open(self.root / 'admin/gateway-account.lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.refused('add', 'gateway-a')
+
+
+class AclInspection(TestCase):
+    def test_only_the_exact_rule_passes(self):
+        acl = (DEPLOY / 'acl').read_text()
+        rule = f'topic write {account.topic("gateway-a")}\n'
+        self.assertTrue(account.only_expected_rule(acl, 'gateway-a'))
+        self.assertFalse(account.only_expected_rule(acl, 'gateway-c'))
+        for bad in (acl.replace(rule, f'{rule}topic read #\n'), acl.replace(rule, ''),
+                    acl.replace(rule, f'{rule}topic write care/v1/#\n'),
+                    f'{acl}\nuser gateway-a\ntopic read #\n', f'{acl}\npattern read #\n'):
+            self.assertFalse(account.only_expected_rule(bad, 'gateway-a'))
 
 
 class Reload(TestCase):

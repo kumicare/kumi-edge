@@ -45,10 +45,13 @@ def wait_for(condition, seconds=10):
 
 
 class Client:
-    def __init__(self, test, user, secret, client_id=None, keep_session=False, will=None):
+    def __init__(self, test, user, secret, port=None, client_id=None, keep_session=False, will=None,
+                 old_protocol=False):
         self.received, self.acks, self.granted, self.connected, self.lost = [], {}, {}, None, False
-        self.mqtt = client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5,
-                                         client_id=client_id or f'{user}-{secrets.token_hex(4)}')
+        self.mqtt = client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=client_id or f'{user}-{secrets.token_hex(4)}',
+            protocol=mqtt.MQTTv311 if old_protocol else mqtt.MQTTv5,
+            clean_session=not keep_session if old_protocol else None)
         client.tls_set_context(ssl.create_default_context(cafile=str(test.root / 'ca/ca.crt')))
         if user:
             client.username_pw_set(user, secret)
@@ -60,9 +63,14 @@ class Client:
         client.on_publish = lambda _c, _u, mid, reason, _p: self.acks.__setitem__(mid, reason.value)
         client.on_subscribe = lambda _c, _u, mid, reasons, _p: self.granted.__setitem__(mid, reasons[0].value)
         client.reconnect_delay_set(600, 600)
-        properties = Properties(PacketTypes.CONNECT)
-        properties.SessionExpiryInterval = 60 if keep_session else 0
-        client.connect('127.0.0.1', test.port, clean_start=not keep_session, properties=properties)
+        options = {}
+        if not old_protocol:
+            properties = Properties(PacketTypes.CONNECT)
+            properties.SessionExpiryInterval = 60 if keep_session else 0
+            options = {'clean_start': not keep_session, 'properties': properties}
+        # As on the VPS: kumi-center uses the loopback listener, everything else the board listener.
+        port = port or (test.backend_port if user == 'care-backend' else test.port)
+        client.connect('127.0.0.1', port, **options)
         client.loop_start()
         test.addCleanup(self.close)
         test.assertTrue(wait_for(lambda: self.connected is not None), 'no CONNACK')
@@ -102,7 +110,8 @@ class Broker(TestCase):
         self.container = f'kumi-edge-test-{secrets.token_hex(6)}'
         docker('create', '--pull=never', '--name', self.container, '--user', '1883:1883',
                '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-               '--publish', '127.0.0.1::8883', IMAGE)
+               '--publish', '127.0.0.1::8883', '--publish', '127.0.0.1::8884',
+               '--publish', '127.0.0.1::9884', IMAGE)
         self.addCleanup(docker, 'rm', '--force', '--volumes', self.container)
         patcher = patch.object(account, 'CONTAINER', self.container)
         patcher.start()
@@ -111,11 +120,18 @@ class Broker(TestCase):
             self.script('add', gateway, reload=lambda: None)
         self.copy_files()
         docker('start', self.container)
-        self.port = int(docker('port', self.container, '8883').decode().split(':')[1])
-        patcher = patch.object(account, 'PORT', self.port)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.assertTrue(wait_for(self.listening), docker('logs', self.container))
+        self.port, self.unforwarded_port, self.backend_port = (
+            int(docker('port', self.container, port).decode().split(':')[1])
+            for port in ('8883', '8884', '9884'))
+        # Docker cannot publish a loopback listener, so a forwarder inside the container does.
+        docker('exec', '--detach', self.container, 'nc', '-lk', '-p', '9884',
+               '-e', 'nc', '127.0.0.1', '8884')
+        for name, port in (('PORT', self.port), ('BACKEND_PORT', self.backend_port)):
+            patcher = patch.object(account, name, port)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.assertTrue(wait_for(lambda: self.listening() and self.listening(self.backend_port)),
+                        docker('logs', self.container))
 
     def make_certificates(self):
         def openssl(*args):
@@ -147,9 +163,9 @@ class Broker(TestCase):
                 archive.addfile(entry, io.BytesIO(path.read_bytes()))
         docker('cp', '--archive', '-', f'{self.container}:/mosquitto', input=data.getvalue())
 
-    def listening(self):
+    def listening(self, port=None):
         try:
-            with socket.create_connection(('127.0.0.1', self.port), 1) as sock, \
+            with socket.create_connection(('127.0.0.1', port or self.port), 1) as sock, \
                     ssl.create_default_context(cafile=str(self.root / 'ca/ca.crt')).wrap_socket(
                         sock, server_hostname='127.0.0.1') as tls:
                 self.certificate = hashlib.sha256(tls.getpeercert(True)).hexdigest()
@@ -216,14 +232,65 @@ class Broker(TestCase):
         time.sleep(1)
         self.assertEqual(backend.received, [(A, 'will')])
 
-    def test_board_cannot_read_the_backend_queue_by_taking_its_client_id(self):
-        backend = self.client('care-backend', client_id='center', keep_session=True)
-        backend.subscribe(READ)
-        backend.close()
-        self.assertEqual(self.client('gateway-b').publish(B, 'private'), ACCEPTED)
-        board = self.client('gateway-a', client_id='center', keep_session=True)
-        time.sleep(1)
-        self.assertEqual(board.received, [])
+    def test_nobody_can_take_over_another_session(self):
+        center = self.client('care-backend', client_id='center-v2', keep_session=True)
+        center.subscribe(READ)
+        b = self.client('gateway-b', client_id='gateway-b')
+        backend = password(self.root, 'care-backend')
+
+        def attack():
+            for client_id in ('center-v2', 'gateway-b', 'care-backend'):
+                for keep_session in (True, False):
+                    board = self.client('gateway-a', client_id=client_id, keep_session=keep_session)
+                    board.subscribe('#')
+                    time.sleep(0.2)
+                    self.assertEqual(board.received, [])
+                    board.close()
+                    Client(self, 'care-backend', backend, port=self.port, client_id=client_id,
+                           keep_session=keep_session).close()
+            self.assertTrue(self.rejected('gateway-b', 'wrong'))
+
+        attack()
+        self.assertFalse(center.lost)
+        self.assertFalse(b.lost)
+        center.close()
+        self.assertEqual(b.publish(B, 'queued'), ACCEPTED)
+        attack()
+        center = self.client('care-backend', client_id='center-v2', keep_session=True)
+        self.assertTrue(wait_for(lambda: center.received))
+        self.assertEqual(center.received, [(B, 'queued')])
+
+    def test_rollback_release_works_on_the_board_listener(self):
+        """The previous kumi-center: MQTT 3.1.1, port 8883, its old client ID, v1 topic."""
+        def old_center(port):
+            return self.client('care-backend', port=port, client_id='kumi-center-main-v1',
+                               keep_session=True, old_protocol=True)
+        new = self.client('care-backend', client_id='kumi-center-main-v2', keep_session=True)
+        new.subscribe(READ)
+        new.close()
+        # A session left by the old broker configuration, with an old event in its queue.
+        stale = old_center(self.backend_port)
+        stale.subscribe(OLD)
+        stale.close()
+        writer = self.client('test-writer')
+        writer.publish(OLD, 'stale')
+
+        old = old_center(self.port)
+        old.subscribe(OLD)
+        old.close()
+        writer.publish(OLD, 'after rollback')
+        self.client('gateway-a').publish(A, 'kept')
+        old = old_center(self.port)
+        self.assertTrue(wait_for(lambda: old.received))
+        time.sleep(0.5)
+        self.assertEqual(old.received, [(OLD, 'after rollback')])
+        new = self.client('care-backend', client_id='kumi-center-main-v2', keep_session=True)
+        self.assertTrue(wait_for(lambda: new.received))
+        self.assertEqual(new.received, [(A, 'kept')])
+
+    def test_backend_listener_is_loopback_only(self):
+        self.assertTrue(self.listening(self.backend_port))
+        self.assertFalse(self.listening(self.unforwarded_port))
 
     def test_logins(self):
         self.assertTrue(self.rejected(None, None))
@@ -262,13 +329,56 @@ class Broker(TestCase):
         self.assertEqual(a.publish(A), NO_SUBSCRIBER)
         self.assertFalse(a.lost)
 
-    def test_check_command_finds_a_missing_read_rule(self):
-        printed = self.script('check', 'gateway-a', 'gateway-b')
-        self.assertEqual((printed.count('PASS'), printed.count('FAIL')), (8, 0))
+    def check_with(self, change, gateways=('gateway-a', 'gateway-b')):
+        """Failed lines of `check` after an ACL change that the broker has loaded."""
         acl = self.root / 'config/acl'
-        acl.write_text(acl.read_text().replace(f'topic read {READ}\n', ''))
+        original = acl.read_text()
+        acl.write_text(change(original))
+        self.assertNotEqual(acl.read_text(), original)
         self.copy_files()
         docker('kill', '--signal', 'HUP', self.container)
-        printed = self.script('check', 'gateway-a', expected=1)
-        self.assertIn('PASS gateway-a own topic accepted', printed)
+        printed = self.script('check', *gateways, expected=1)
+        acl.write_text(original)
+        return {line[5:] for line in printed.splitlines() if line.startswith('FAIL')}
+
+    def test_check_passes_and_needs_the_backend_read_rule(self):
+        printed = self.script('check', 'gateway-a', 'gateway-b')
+        self.assertEqual((printed.count('PASS'), printed.count('FAIL')), (14, 0), printed)
+        # Without a delivered message, silence proves nothing.
+        self.assertEqual(self.check_with(lambda acl: acl.replace(f'topic read {READ}\n', ''), ['gateway-a']),
+                         {'gateway-a own topic reaches care-backend', 'gateway-a reads nothing'})
+
+    def test_check_finds_extra_grants(self):
+        def grant(gateway, rule):
+            own = f'topic write {account.topic(gateway)}\n'
+            return lambda acl: acl.replace(own, f'{own}topic {rule}\n')
+        file_line = 'acl file has exactly the expected rule'
+        for gateway, rule, found in (
+                ('gateway-a', 'read #', 'reads nothing'),
+                ('gateway-b', 'read #', 'reads nothing'),
+                ('gateway-a', f'read {A}', 'reads nothing'),
+                ('gateway-b', f'read {A}', 'reads nothing'),
+                ('gateway-a', 'read $SYS/#', 'reads nothing'),
+                ('gateway-a', 'write care/observation/v1/home/main/gateway/+/device/front-door',
+                 'topic of another board denied'),
+                ('gateway-b', 'write care/observation/v1/home/main/gateway/gateway-b/#', 'other device denied'),
+                ('gateway-b', f'write {OLD}', 'old v1 topic denied')):
+            with self.subTest(gateway=gateway, rule=rule):
+                self.assertEqual(self.check_with(grant(gateway, rule)),
+                                 {f'{gateway} {file_line}', f'{gateway} {found}'})
+        # Unknown topics produce no traffic, so only the file inspection can find these.
+        self.assertEqual(self.check_with(grant('gateway-a', 'write unrelated/x')), {f'gateway-a {file_line}'})
+
+    def test_check_finds_missing_client_id_binding(self):
+        conf = self.root / 'config/mosquitto.conf'
+        conf.write_text(conf.read_text().replace('use_username_as_clientid true\n', ''))
+        self.copy_files()
+        docker('restart', self.container)
+        docker('exec', '--detach', self.container, 'nc', '-lk', '-p', '9884',
+               '-e', 'nc', '127.0.0.1', '8884')
+        self.port, self.backend_port = (int(docker('port', self.container, port).decode().split(':')[1])
+                                        for port in ('8883', '9884'))
+        with patch.object(account, 'PORT', self.port), patch.object(account, 'BACKEND_PORT', self.backend_port):
+            self.assertTrue(wait_for(lambda: self.listening() and self.listening(self.backend_port)))
+            printed = self.script('check', 'gateway-a', expected=1)
         self.assertIn('FAIL gateway-a own topic reaches care-backend', printed)
