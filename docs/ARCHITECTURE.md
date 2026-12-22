@@ -98,7 +98,7 @@ long-duration reliability remain empirical work.
 Deployed broker: authenticated 8883, no public 1883, publish-only credential for this exact topic,
 separate backend read credential. Future backend: validate, deduplicate and persist before rule
 evaluation; notification behind a service. No bridge Supabase/LINE credentials. Future schema
-changes use kumi-brain-sql.
+changes use kumi-center/sql.
 
 ## Decisions retained for future work
 
@@ -155,7 +155,7 @@ NVS 保存各板設定，分別配置 gatewayId、MQTT client ID 與憑證，私
 - kumi-center 以資料庫唯一約束及交易處理同時到達的兩筆觀察。第一筆有效觀察立即建事件
   與通知，不等待另一板。第二筆補充來源，保留獨立接收統計。延遲補傳不可覆蓋較新的門狀態。
   現有 v1 同 ID 異內容會隔離，禁止把兩份不同 RSSI 的紀錄直接共用同一 v1 eventId。
-- 正式切換前另行規劃 kumi-brain-sql migration、center parser、broker ACL 與回退。
+- 正式切換前另行規劃 kumi-center/sql migration、center parser、broker ACL 與回退。
   測試期間只讓一條路徑發正式通知。回退時先切回單一 Python 發布端並核對待送紀錄。
 
 ### 4. 放行條件

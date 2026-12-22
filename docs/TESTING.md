@@ -21,3 +21,28 @@ The offline suite covers native AD parsing, legacy bridge, comparison logic, coo
 3. Power both boards in the room. Proposed minimum: manually log ten open/close cycles at least five seconds per state. Compare sensor transitions with observations per board, deduplicated DB events, LINE API acceptance and actual phone receipts. Require 20 distinct expected changes, 20 matching notifications, zero extras or gaps. Record late arrivals and receiver-specific misses. No raw evidence on GitHub.
 4. Separately test one receiver offline, reconnect and delayed replay. Require no false current alert from an older event. Report unknown coverage if both receivers fail. Stop on unintended pushes or unexpected duplicates. Disable test publishers before re-enabling the original path.
 5. Record sanitized counts, build SHA, tests skipped and human confirmation in #13. A CI pass, synthetic fixture, matching frame pair, PUBACK or API 200 alone cannot close this gate. One passing sample does not guarantee future delivery.
+
+## Component builds
+
+Run `bash scripts/build_ci.sh esp32` and `bash scripts/build_ci.sh esp32s3`. Each component must supply a tests/NAME/idf_app PlatformIO build with the same two target names. The header-only connectivity module uses tests/ci_connectivity until it has its own harness. These are compile checks, not on-device tests. See [review policy](REVIEW.md).
+
+The connectivity harness in tests/ci_connectivity is conditional on
+firmware/components/connectivity from #15. On #20 alone the firmware matrix
+builds the probe only. Verify both harness builds on the combined revision
+before treating connectivity as compiled.
+
+## Edge CI jobs and cache
+
+The `apps` job lists every app with `scripts/build_ci.sh --list`. The `build`
+job then compiles each app for each board on its own runner, because every app
+compiles ESP-IDF again and that dominates the time. No app list is hard-coded:
+a component without a compile harness fails `apps`.
+
+`firmware (esp32)` and `firmware (esp32s3)` are the required statuses. Each one
+passes only if `apps` and every `build` job of both boards succeeded, so a
+failed, cancelled or skipped build blocks the merge.
+
+`~/.platformio/platforms` and `~/.platformio/packages` are cached per board. The
+key covers `PIO_VERSION` and `firmware/ble_probe/platformio.ini`, so all apps
+must pin the same platform version as the probe. Build output is never cached.
+Pull requests can read the cache of `main` but cannot write to it.

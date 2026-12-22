@@ -17,7 +17,7 @@ or raw advertisements. Never commit bindkeys, Xiaomi tokens, passwords, private 
 
 ## Architecture and safety
 
-The deployed backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-brain-sql;
+The deployed backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-center/sql;
 existing Hermes/LINE integration belongs to ../kumi-tools. Sensor -> MQTT -> deterministic backend
 rules -> LINE. No direct bridge-to-LINE, no Hermes/LLM final safety decisions. This is auxiliary
 care, never a replacement for human care or emergency response. Missing events do not imply safety.
@@ -38,3 +38,7 @@ bash scripts/check.sh
 
 Early scanner tools live in legacy/python-bridge/tools/ble/. The local-only third-party extractor is
 tools/xiaomi-token-extractor/ (ignored). Update the existing Phase 0 guides rather than creating duplicate roadmaps.
+
+## Peer review
+
+Read [docs/REVIEW.md](docs/REVIEW.md) before claiming a review. Review ownership is distinct from implementation. Do not edit the reviewed branch.

@@ -1,0 +1,70 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "conflicts",
+  "description": "The same observationId is replayed with a different eventType and RSSI. Same-ID payload mismatch is quarantined.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a030",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 5,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:03:00Z",
+      "monotonicMs": 5000,
+      "rssi": -64,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "d0d15069539588ad89ee7522f6039f233d632bf61e40bff62b235472e34940b3",
+        "authenticated": true,
+        "sensorFrameCounter": 40,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a030",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 5,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:03:00Z",
+      "monotonicMs": 5000,
+      "rssi": -80,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "d0d15069539588ad89ee7522f6039f233d632bf61e40bff62b235472e34940b3",
+        "authenticated": true,
+        "sensorFrameCounter": 40,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "CONFLICT",
+    "logicalTransitionCount": 0,
+    "refreshCount": 0,
+    "currentState": null,
+    "duplicateCount": 0,
+    "conflictCount": 1,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [],
+    "gatewayCoverage": {}
+  }
+}

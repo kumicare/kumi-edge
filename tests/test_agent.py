@@ -9,6 +9,25 @@ class Coordination(TestCase):
         self.item = dict(number=4, milestone={"number": 1}, state="open", body="Scope: src/*\nDepends: #1",
                          assignees=[], labels=[dict(name="cloud"), dict(name="state:ready")])
 
+    def test_gemini_claim_and_exclusion(self):
+        uid = "00000000-0000-4000-8000-000000000001"
+        owner = "gemini-" + uid
+        claimed = dict(self.item, body=self.item["body"] + "\n\nOwner: " + owner,
+                       labels=[dict(name=t) for t in ("cloud", "state:claimed", "agent:gemini")],
+                       assignees=[dict(login=agent.LOGIN)])
+        with patch.object(agent.uuid, "uuid4", return_value=uid), patch.object(
+                agent, "api", side_effect=[self.item, dict(state="closed", state_reason="completed"),
+                                           {"object": {"sha": "base"}}, {}, self.item, claimed]) as api:
+            agent.claim(4, "gemini")
+        self.assertEqual(api.call_args_list[3].args,
+                         ("git/refs", {"ref": "refs/heads/agent/4", "sha": "base"}))
+        payload = api.call_args_list[-1].args[1]
+        self.assertIn("agent:gemini", payload["labels"])
+        self.assertEqual(agent.field(payload["body"], "Owner"), owner)
+        agent.validate_owner(claimed, owner)
+        with self.assertRaises(SystemExit):
+            agent.eligible(claimed)
+
     def test_prerequisite_not_completed(self):
         with patch.object(agent, "api", return_value=dict(state="closed", state_reason="not_planned")):
             self.assertFalse(agent.unblocked(self.item))

@@ -11,7 +11,7 @@ import uuid
 
 REPO = "kumicare/kumi-edge"
 LOGIN = "yoooche"
-AGENTS = ("codex", "dot", "claude", "grok")
+AGENTS = ("codex", "dot", "claude", "grok", "gemini")
 
 
 def api(path, data=None, method=None):
