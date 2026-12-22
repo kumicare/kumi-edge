@@ -55,7 +55,7 @@ class Transport : public MqttTransport {
         if (broker_.enforce_acl &&
             (allowed == broker_.acl.end() || allowed->second != message.topic))
             reason = 0x87;
-        if (reason < 0x80)
+        if (reason == 0x00 || reason == 0x10)
             broker_.accepted.push_back(message);
         if (!broker_.drop_puback)
             push(EventKind::Puback, message.packet_id, reason);

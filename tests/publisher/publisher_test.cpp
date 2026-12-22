@@ -183,26 +183,27 @@ void test_denied_publish_never_acks() {
     assert(gw.health().fault == Fault::None);
 }
 
-void test_puback_reason_codes() {
-    for (const int reason : {0x00, 0x10}) {
+void test_every_puback_reason_code() {
+    for (int reason = 0; reason <= 0xFF; ++reason) {
         Broker broker;
         broker.puback_reason = static_cast<std::uint8_t>(reason);
         Gateway gw(broker);
-        put(*gw.outbox, "obs", "ok");
+        put(*gw.outbox, "obs", "payload");
         gw.ticks(3);
-        assert(gw.outbox->pending_count() == 0);
-        assert(gw.health().acked == 1);
-    }
-    for (const int reason : {0x80, 0x83, 0x90, 0x91, 0x97, 0x99, 0xFF}) {
-        Broker broker;
-        broker.puback_reason = static_cast<std::uint8_t>(reason);
-        Gateway gw(broker);
-        put(*gw.outbox, "obs", "rejected");
-        gw.ticks(3);
-        assert(gw.outbox->pending_count() == 1);
+        // MQTT 5 defines only these two PUBACK success codes.
+        if (reason == 0x00 || reason == 0x10) {
+            assert(state_of(*gw.outbox, "obs") == DeliveryState::BrokerAcked);
+            assert(gw.health().acked == 1);
+            assert(gw.health().fault == Fault::None);
+            continue;
+        }
         assert(state_of(*gw.outbox, "obs") == DeliveryState::Pending);
+        assert(gw.outbox->pending_count() == 1);
         assert(gw.health().acked == 0);
-        assert(gw.health().fault == Fault::PublishRejected);
+        assert(gw.health().rejected == 1);
+        assert(gw.health().record_failures == 1);
+        assert(gw.health().fault ==
+               (reason == 0x87 ? Fault::PublishDenied : Fault::PublishRejected));
         assert(gw.health().reason_code == reason);
         assert(gw.state() == State::Backoff);
     }
@@ -738,7 +739,7 @@ int main() {
     test_maximum_payload_is_unchanged();
     test_two_gateways_have_own_client_and_topic();
     test_denied_publish_never_acks();
-    test_puback_reason_codes();
+    test_every_puback_reason_code();
     test_tls_failures_never_publish();
     test_lost_puback_retries_identical_bytes();
     test_retry_after_broker_disconnect();

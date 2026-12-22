@@ -260,18 +260,17 @@ void test_puback_reason_codes_are_forwarded() {
     const Attempt attempt = rig.connect();
     newest().connect();
     assert(rig.next().kind == EventKind::Connected);
-    const struct {
-        int raw;
-        int expected;
-    } cases[] = {{0, 0}, {0x10, 0x10}, {0x87, 0x87}, {0x80, 0x80}, {-1, 0x81}, {0x100, 0x81}};
-    for (const auto &c : cases) {
-        newest().reason_code = c.raw;
+    // Bytes pass through unchanged. Anything else, even if its low byte looks like
+    // success (0x100, 0x110), becomes a failure.
+    for (int raw = -0x200; raw <= 0x200; ++raw) {
+        const int expected = raw >= 0 && raw <= 0xFF ? raw : 0x81;
+        newest().reason_code = raw;
         newest().emit(MQTT_EVENT_PUBLISHED, 41);
         const auto event = rig.next();
         assert(event.kind == EventKind::Puback);
         assert(event.attempt == attempt);
         assert(event.packet_id == 41);
-        assert(event.reason_code == c.expected);
+        assert(event.reason_code == expected);
     }
 }
 
@@ -415,6 +414,35 @@ void test_lost_event_restarts_connection() {
     assert(rig.idle());
 }
 
+void test_lost_event_belongs_to_its_attempt() {
+    Rig rig;
+    const Attempt first = rig.connect();
+    newest().connect();
+    for (int i = 0; i < 9; ++i)
+        newest().emit(MQTT_EVENT_PUBLISHED, i);
+    // The owner moves on before draining. The new attempt has not failed.
+    const Attempt second = rig.connect();
+    for (int i = 0; i < 8; ++i)
+        assert(rig.next().attempt == first);
+    auto event = rig.next();
+    assert(event.kind == EventKind::Disconnected && event.attempt == first);
+    assert(rig.idle());
+    newest().connect();
+    event = rig.next();
+    assert(event.kind == EventKind::Connected && event.attempt == second);
+
+    // An unread loss of the old attempt must not hide a loss of the new one.
+    for (int i = 0; i < 9; ++i)
+        newest().emit(MQTT_EVENT_PUBLISHED, i);
+    const Attempt third = rig.connect();
+    newest().connect(); // the queue is still full, so this event is lost too
+    for (int i = 0; i < 8; ++i)
+        assert(rig.next().attempt == second);
+    event = rig.next();
+    assert(event.kind == EventKind::Disconnected && event.attempt == third);
+    assert(rig.idle());
+}
+
 // Publisher, Outbox and adapter together: a PUBLISHED event with a failure
 // reason must leave the record pending.
 void test_denied_puback_end_to_end() {
@@ -464,6 +492,7 @@ int main() {
     test_destroy_waits_for_client_task();
     test_client_creation_failure_is_reported_once();
     test_lost_event_restarts_connection();
+    test_lost_event_belongs_to_its_attempt();
     test_denied_puback_end_to_end();
     assert(EspMonotonicClock().monotonic_ms() == 5);
     std::puts("esp transport tests passed");

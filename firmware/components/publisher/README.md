@@ -22,7 +22,8 @@ Strings in `BrokerConfig` are borrowed and must outlive both objects.
 
 ## Rules
 
-- A PUBACK with reason `>= 0x80` is a rejection. The record stays `Pending`.
+- Only PUBACK reasons `0x00` and `0x10` are success. Any other value, defined or not,
+  is a rejection and the record stays `Pending`.
   `0x10` (no matching subscribers) counts as accepted: the broker has the message,
   which does not mean that any backend received it.
 - Only invalid local configuration stops the publisher (`ConfigInvalid`).

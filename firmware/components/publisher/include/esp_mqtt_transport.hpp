@@ -53,13 +53,13 @@ class EspMqttTransport : public MqttTransport {
     Attempt wanted_ = 0;
     BrokerConfig config_{};
     esp_mqtt_client_handle_t publishable_ = nullptr;
+    Attempt lost_attempt_ = 0; // newest attempt that lost an event to a full queue
 
     // Worker only. client_attempt_ is constant while a client's task runs.
     esp_mqtt_client_handle_t client_ = nullptr;
     Attempt client_attempt_ = 0;
 
     std::atomic<bool> task_seen_{false};
-    std::atomic<bool> event_lost_{false};
 
     QueueHandle_t queue_ = nullptr;
     TaskHandle_t worker_ = nullptr;

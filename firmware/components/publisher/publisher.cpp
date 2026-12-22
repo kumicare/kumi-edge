@@ -6,8 +6,9 @@ namespace kumi {
 namespace publisher {
 namespace {
 
-// MQTT 5 reason codes used for decisions. 0x80 and above always mean failure.
-constexpr std::uint8_t kFailure = 0x80;
+// MQTT 5 reason codes used for decisions.
+constexpr std::uint8_t kSuccess = 0x00;
+constexpr std::uint8_t kNoMatchingSubscribers = 0x10;
 constexpr std::uint8_t kInvalidClientId = 0x85;
 constexpr std::uint8_t kBadCredentials = 0x86;
 constexpr std::uint8_t kNotAuthorized = 0x87;
@@ -254,7 +255,9 @@ void Publisher::handle(const TransportEvent &event, Millis now) {
 }
 
 void Publisher::handle_puback(std::uint8_t reason_code, Millis now) {
-    if (reason_code >= kFailure) {
+    // The only PUBACK success codes in MQTT 5. An undefined code proves nothing,
+    // so it must not release the record.
+    if (reason_code != kSuccess && reason_code != kNoMatchingSubscribers) {
         ++health_.rejected;
         if (reason_code == kNotAuthorized)
             fail(Fault::PublishDenied, now, Wait::Maximum, reason_code);

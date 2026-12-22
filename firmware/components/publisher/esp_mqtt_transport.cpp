@@ -109,20 +109,25 @@ bool EspMqttTransport::poll_event(TransportEvent *out) {
         return false;
     if (xQueueReceive(queue_, out, 0) == pdTRUE)
         return true;
-    if (!event_lost_.exchange(false))
-        return false;
-    // An unknown event is missing. Restart the connection instead of guessing.
     portENTER_CRITICAL(&lock_);
-    const Attempt attempt = wanted_;
+    const Attempt attempt = lost_attempt_;
+    lost_attempt_ = 0;
     portEXIT_CRITICAL(&lock_);
+    if (attempt == 0)
+        return false;
+    // An unknown event is missing. End that attempt instead of guessing. If the
+    // owner has already moved on, the Publisher ignores this as stale.
     *out = TransportEvent{attempt, EventKind::Disconnected, 0, 0};
     return true;
 }
 
 void EspMqttTransport::post(EventKind kind, PacketId packet_id, std::uint8_t reason_code) {
     const TransportEvent event{client_attempt_, kind, packet_id, reason_code};
-    if (xQueueSend(queue_, &event, 0) != pdTRUE)
-        event_lost_.store(true);
+    if (xQueueSend(queue_, &event, 0) == pdTRUE)
+        return;
+    portENTER_CRITICAL(&lock_);
+    lost_attempt_ = event.attempt;
+    portEXIT_CRITICAL(&lock_);
 }
 
 void EspMqttTransport::worker_entry(void *self) {
