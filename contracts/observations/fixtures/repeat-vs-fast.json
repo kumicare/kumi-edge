@@ -27,7 +27,7 @@
         "digest": "ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc",
         "authenticated": true,
         "sensorFrameCounter": 60,
-        "sensorExtendedCounter": 60
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -50,7 +50,7 @@
         "digest": "ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc",
         "authenticated": true,
         "sensorFrameCounter": 60,
-        "sensorExtendedCounter": 60
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -73,7 +73,7 @@
         "digest": "14a1709822942d5b4065df0cadfe296aab46674c113f25602f90359294f953fa",
         "authenticated": true,
         "sensorFrameCounter": 61,
-        "sensorExtendedCounter": 61
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -96,7 +96,7 @@
         "digest": "b136002428698d6678c7e3f5f9db646dd1de56781f80d3cd19feeec0337e95bd",
         "authenticated": true,
         "sensorFrameCounter": 62,
-        "sensorExtendedCounter": 62
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -119,7 +119,7 @@
         "digest": "aba1b0399f5db6c1a0e21dd864b28eec81d6f2f7483bd27b53672179f30dbe2b",
         "authenticated": true,
         "sensorFrameCounter": 63,
-        "sensorExtendedCounter": 63
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -142,7 +142,7 @@
         "digest": "c83fda8c14cbc63d2b48b1300639cc96f0adbd3b77c9d724c2d6a4093967f9b5",
         "authenticated": true,
         "sensorFrameCounter": 64,
-        "sensorExtendedCounter": 64
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     }

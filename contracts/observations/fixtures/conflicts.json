@@ -27,7 +27,7 @@
         "digest": "d0d15069539588ad89ee7522f6039f233d632bf61e40bff62b235472e34940b3",
         "authenticated": true,
         "sensorFrameCounter": 40,
-        "sensorExtendedCounter": 40
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -50,7 +50,7 @@
         "digest": "d0d15069539588ad89ee7522f6039f233d632bf61e40bff62b235472e34940b3",
         "authenticated": true,
         "sensorFrameCounter": 40,
-        "sensorExtendedCounter": 40
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     }

@@ -121,6 +121,9 @@ class ObservationSchema(unittest.TestCase):
             "reset",
             "Late replay",
             "Missing events never imply safety",
+            "sensorExtendedCounter * 256 + sensorFrameCounter",
+            "MCCGQ02HL",
+            "schema-valid",
         ):
             self.assertIn(needle, text)
 

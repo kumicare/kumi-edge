@@ -3,11 +3,16 @@ from itertools import permutations
 import unittest
 
 try:
-    from .reconcile import reconcile
+    from .reconcile import RESET_GAP, combined_counter, reconcile
     from .support import iter_fixtures, observation_validator
 except ImportError:
-    from reconcile import reconcile
+    from reconcile import RESET_GAP, combined_counter, reconcile
     from support import iter_fixtures, observation_validator
+
+
+def set_combined(observation, value):
+    observation["frameEvidence"]["sensorFrameCounter"] = value % 256
+    observation["frameEvidence"]["sensorExtendedCounter"] = value // 256
 
 
 COMPARE_KEYS = (
@@ -72,8 +77,7 @@ class ReconciliationFixtures(unittest.TestCase):
         other["rssi"] = left["rssi"]
         other["frameEvidence"] = copy.deepcopy(left["frameEvidence"])
         other["frameEvidence"]["digest"] = "ab" * 32
-        other["frameEvidence"]["sensorExtendedCounter"] = 11
-        other["frameEvidence"]["sensorFrameCounter"] = 11
+        set_combined(other, 11)
         other["eventType"] = "CLOSED"
         result = reconcile([left, other])
         self.assertEqual(result["status"], "OK")
@@ -114,8 +118,7 @@ class ReconciliationFixtures(unittest.TestCase):
             with self.subTest(gap=gap):
                 newer = copy.deepcopy(open_obs)
                 older = copy.deepcopy(closed_obs)
-                newer["frameEvidence"]["sensorExtendedCounter"] = 79 + gap
-                newer["frameEvidence"]["sensorFrameCounter"] = (79 + gap) % 256
+                set_combined(newer, 79 + gap)
                 check.validate(newer)
                 check.validate(older)
                 result = reconcile([newer, older])
@@ -131,8 +134,7 @@ class ReconciliationFixtures(unittest.TestCase):
             with self.subTest(gap=gap):
                 newer = copy.deepcopy(late["observations"][0])
                 older = copy.deepcopy(late["observations"][1])
-                newer["frameEvidence"]["sensorExtendedCounter"] = 79 + gap
-                newer["frameEvidence"]["sensorFrameCounter"] = (79 + gap) % 256
+                set_combined(newer, 79 + gap)
                 for observation in (newer, older):
                     observation["clockQuality"] = "UNSYNCED"
                     observation["observedAt"] = None
@@ -171,8 +173,7 @@ class ReconciliationFixtures(unittest.TestCase):
         right = copy.deepcopy(both["observations"][1])
         right["deviceId"] = "back-door"
         right["frameEvidence"]["digest"] = "cd" * 32
-        right["frameEvidence"]["sensorExtendedCounter"] = 11
-        right["frameEvidence"]["sensorFrameCounter"] = 11
+        set_combined(right, 11)
         result = reconcile([left, right])
         self.assertEqual(result["status"], "CONFLICT")
         self.assertIsNone(result["currentState"])
@@ -186,18 +187,15 @@ class ReconciliationFixtures(unittest.TestCase):
         later_open = copy.deepcopy(reset["observations"][2])
         first_open["eventType"] = "OPEN"
         first_open["observedAt"] = "2026-01-01T00:05:00Z"
-        first_open["frameEvidence"]["sensorExtendedCounter"] = 5
-        first_open["frameEvidence"]["sensorFrameCounter"] = 5
+        set_combined(first_open, 5)
         first_open["frameEvidence"]["digest"] = "11" * 32
         closed["eventType"] = "CLOSED"
         closed["observedAt"] = "2026-01-01T00:05:10Z"
-        closed["frameEvidence"]["sensorExtendedCounter"] = 301
-        closed["frameEvidence"]["sensorFrameCounter"] = 301 % 256
+        set_combined(closed, 301)
         closed["frameEvidence"]["digest"] = "22" * 32
         later_open["eventType"] = "OPEN"
         later_open["observedAt"] = "2026-01-01T00:06:00Z"
-        later_open["frameEvidence"]["sensorExtendedCounter"] = 5
-        later_open["frameEvidence"]["sensorFrameCounter"] = 5
+        set_combined(later_open, 5)
         later_open["frameEvidence"]["digest"] = "33" * 32
         result = reconcile([first_open, closed, later_open])
         self.assertEqual(result["status"], "OK")
@@ -241,8 +239,7 @@ class ReconciliationFixtures(unittest.TestCase):
         open_a = copy.deepcopy(late["observations"][0])
         closed_b = copy.deepcopy(late["observations"][1])
         open_a["observedAt"] = "2026-01-01T00:07:10Z"
-        open_a["frameEvidence"]["sensorExtendedCounter"] = 280
-        open_a["frameEvidence"]["sensorFrameCounter"] = 24
+        set_combined(open_a, 280)
         closed_b["observedAt"] = "2026-01-01T00:07:10.100Z"
         open_b = copy.deepcopy(open_a)
         open_b["observationId"] = "00000000-0000-4000-8000-00000000b071"
@@ -265,8 +262,7 @@ class ReconciliationFixtures(unittest.TestCase):
         late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
         open_obs = copy.deepcopy(late["observations"][0])
         closed_obs = copy.deepcopy(late["observations"][1])
-        open_obs["frameEvidence"]["sensorExtendedCounter"] = 280
-        open_obs["frameEvidence"]["sensorFrameCounter"] = 24
+        set_combined(open_obs, 280)
         closed_obs["observedAt"] = open_obs["observedAt"]
         for arrival in permutations([open_obs, closed_obs]):
             with self.subTest(arrival=[item["observationId"] for item in arrival]):
@@ -315,8 +311,7 @@ class ReconciliationFixtures(unittest.TestCase):
         check = observation_validator()
         for observation, stamp, counter in zip(records, stamps, counters):
             observation["observedAt"] = stamp
-            observation["frameEvidence"]["sensorExtendedCounter"] = counter
-            observation["frameEvidence"]["sensorFrameCounter"] = counter % 256
+            set_combined(observation, counter)
             check.validate(observation)
         return records
 
@@ -345,8 +340,7 @@ class ReconciliationFixtures(unittest.TestCase):
         late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
         newer = copy.deepcopy(late["observations"][0])
         older = copy.deepcopy(late["observations"][1])
-        newer["frameEvidence"]["sensorExtendedCounter"] = 79 + 199
-        newer["frameEvidence"]["sensorFrameCounter"] = (79 + 199) % 256
+        set_combined(newer, 79 + 199)
         newer["clockQuality"] = "UNSYNCED"
         newer["observedAt"] = None
         result = reconcile([newer, older])
@@ -361,13 +355,125 @@ class ReconciliationFixtures(unittest.TestCase):
         self.assertEqual(reset_result["currentState"], "OPEN")
         delayed_open = copy.deepcopy(late["observations"][0])
         delayed_closed = copy.deepcopy(late["observations"][1])
-        delayed_open["frameEvidence"]["sensorExtendedCounter"] = 280
-        delayed_open["frameEvidence"]["sensorFrameCounter"] = 24
+        set_combined(delayed_open, 280)
         for arrival in permutations([delayed_open, delayed_closed]):
             result = reconcile(list(arrival))
             self.assertEqual(result["status"], "OK")
             self.assertEqual(result["currentState"], "OPEN")
             self.assertEqual(result["transitionTypes"], ["CLOSED", "OPEN"])
+
+    def test_consecutive_protocol_counters_are_distinct_transitions(self):
+        both = next(item for _, item in iter_fixtures() if item["name"] == "both")
+        check = observation_validator()
+        opened = copy.deepcopy(both["observations"][0])
+        closed = copy.deepcopy(both["observations"][1])
+        opened["eventType"] = "OPEN"
+        opened["frameEvidence"]["sensorFrameCounter"] = 10
+        opened["frameEvidence"]["sensorExtendedCounter"] = 0
+        opened["frameEvidence"]["digest"] = "11" * 32
+        closed["eventType"] = "CLOSED"
+        closed["observedAt"] = "2026-01-01T00:00:06Z"
+        closed["frameEvidence"]["sensorFrameCounter"] = 11
+        closed["frameEvidence"]["sensorExtendedCounter"] = 0
+        closed["frameEvidence"]["digest"] = "22" * 32
+        check.validate(opened)
+        check.validate(closed)
+        self.assertEqual(combined_counter(opened), 10)
+        self.assertEqual(combined_counter(closed), 11)
+        result = reconcile([opened, closed])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["logicalTransitionCount"], 2)
+        self.assertEqual(result["transitionTypes"], ["OPEN", "CLOSED"])
+        self.assertEqual(result["currentState"], "CLOSED")
+        self.assertEqual(
+            result["gatewayCoverage"],
+            {
+                "front-door:0:OPEN:10": ["gateway-a"],
+                "front-door:0:CLOSED:11": ["gateway-b"],
+            },
+        )
+
+    def test_frame_counter_wrap_is_not_a_reset(self):
+        both = next(item for _, item in iter_fixtures() if item["name"] == "both")
+        check = observation_validator()
+        closed = copy.deepcopy(both["observations"][0])
+        opened = copy.deepcopy(both["observations"][1])
+        closed["eventType"] = "CLOSED"
+        closed["observedAt"] = "2026-01-01T00:05:00Z"
+        closed["frameEvidence"]["sensorFrameCounter"] = 255
+        closed["frameEvidence"]["sensorExtendedCounter"] = 0
+        closed["frameEvidence"]["digest"] = "33" * 32
+        opened["eventType"] = "OPEN"
+        opened["observedAt"] = "2026-01-01T00:05:01Z"
+        opened["frameEvidence"]["sensorFrameCounter"] = 0
+        opened["frameEvidence"]["sensorExtendedCounter"] = 1
+        opened["frameEvidence"]["digest"] = "44" * 32
+        check.validate(closed)
+        check.validate(opened)
+        self.assertEqual(combined_counter(closed), 255)
+        self.assertEqual(combined_counter(opened), 256)
+        result = reconcile([closed, opened])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["logicalTransitionCount"], 2)
+        self.assertEqual(result["transitionTypes"], ["CLOSED", "OPEN"])
+        self.assertEqual(result["currentState"], "OPEN")
+        self.assertEqual(
+            {item["epoch"] for item in result["logicalTransitions"]},
+            {0},
+        )
+        self.assertEqual(
+            result["gatewayCoverage"],
+            {
+                "front-door:0:CLOSED:255": ["gateway-a"],
+                "front-door:0:OPEN:256": ["gateway-b"],
+            },
+        )
+
+    def test_same_combined_counter_with_two_digests_is_ambiguous(self):
+        both = next(item for _, item in iter_fixtures() if item["name"] == "both")
+        check = observation_validator()
+        left = copy.deepcopy(both["observations"][0])
+        right = copy.deepcopy(both["observations"][1])
+        left["frameEvidence"]["sensorFrameCounter"] = 10
+        left["frameEvidence"]["sensorExtendedCounter"] = 0
+        left["frameEvidence"]["digest"] = "55" * 32
+        right["eventType"] = "CLOSED"
+        right["frameEvidence"]["sensorFrameCounter"] = 10
+        right["frameEvidence"]["sensorExtendedCounter"] = 0
+        right["frameEvidence"]["digest"] = "66" * 32
+        check.validate(left)
+        check.validate(right)
+        result = reconcile([left, right])
+        self.assertEqual(result["status"], "AMBIGUOUS")
+        self.assertIsNone(result["currentState"])
+        self.assertEqual(result["logicalTransitionCount"], 0)
+        self.assertEqual(result["ambiguous"][0]["reason"], "COUNTER_COLLISION")
+        self.assertEqual(result["ambiguous"][0]["combinedCounter"], 10)
+
+    def test_reset_gap_boundary_is_measured_in_combined_frames(self):
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        check = observation_validator()
+        self.assertEqual(RESET_GAP, 200)
+        for gap, expected in ((199, "OK"), (200, "AMBIGUOUS")):
+            with self.subTest(gap=gap):
+                newer = copy.deepcopy(late["observations"][0])
+                older = copy.deepcopy(late["observations"][1])
+                set_combined(newer, 79 + gap)
+                for observation in (newer, older):
+                    observation["clockQuality"] = "UNSYNCED"
+                    observation["observedAt"] = None
+                    check.validate(observation)
+                self.assertEqual(
+                    combined_counter(newer) - combined_counter(older),
+                    gap,
+                )
+                result = reconcile([newer, older])
+                self.assertEqual(result["status"], expected)
+                if expected == "OK":
+                    self.assertEqual(result["currentState"], "OPEN")
+                else:
+                    self.assertIsNone(result["currentState"])
+                    self.assertEqual(result["logicalTransitionCount"], 0)
 
 
 if __name__ == "__main__":

@@ -71,8 +71,15 @@ Required fields are listed in
 - **RSSI.** Integer dBm, diagnostic only.
 - **Observation ID.** UUID generated once and persisted before send.
 - **Frame evidence.** SHA-256 digest, authentication flag, 8-bit frame
-  counter and 24-bit extended counter. Raw advertisements, MAC addresses,
-  bindkeys and household identifiers are forbidden.
+  counter and 24-bit extended counter. The 8-bit counter increments on every
+  advertisement. The extended counter is the high 24 bits of a 32-bit value
+  and increments only when the 8-bit counter overflows. Order, collision and
+  reset checks use the combined value
+  `sensorExtendedCounter * 256 + sensorFrameCounter`. Raw advertisements,
+  MAC addresses, bindkeys and household identifiers are forbidden. This
+  counter model follows public MiBeacon notes and other Xiaomi devices. The
+  MCCGQ02HL door sensor still needs the same counter behaviour confirmed in
+  the hardware stage.
 
 `source=SYNTHETIC_OBSERVATION` marks offline fixtures. Synthetic records must
 never create care notifications.
@@ -97,8 +104,9 @@ reconstructed from those two frames alone. Missing events never imply safety.
 ## Reset, wrap and late replay
 
 - **8-bit wrap.** `sensorFrameCounter` 255 followed by 0 is a wrap when
-  `sensorExtendedCounter` continues forward. It is not a reset.
-- **Sensor reset.** A far-backward extended counter is only a candidate
+  `sensorExtendedCounter` increases by one, for example 255/0 then 0/1.
+  The combined counter continues forward. It is not a reset.
+- **Sensor reset.** A far-backward combined counter is only a candidate
   epoch split. Gap size alone is not reset evidence: the same rollback can
   be a delayed older frame. A reset is accepted only when every involved
   record is `SYNCED` and the rollback is visible in reception-time order
@@ -106,15 +114,17 @@ reconstructed from those two frames alone. Missing events never imply safety.
   must not hide a large rollback. Compare every high-counter reception
   interval with every low-counter reception interval across all gateways.
   If those intervals touch or overlap, the batch is `AMBIGUOUS` and
-  `currentState` stays null. If any record is unsynced, a full counter
-  span of `RESET_GAP` or more is also `AMBIGUOUS`; adjacent gaps alone
-  must not hide that span. Counters from different epochs must not be
-  compared as one series. The first authenticated frame of a confirmed new
-  epoch is a new logical transition even if `eventType` is unchanged.
+  `currentState` stays null. If any record is unsynced, a full combined
+  counter span of `RESET_GAP` or more frames is also `AMBIGUOUS`; adjacent
+  gaps alone must not hide that span. Counters from different epochs must
+  not be compared as one series. The first authenticated frame of a
+  confirmed new epoch is a new logical transition even if `eventType` is
+  unchanged.
 - **Gateway reboot.** A new `bootId` resets gateway `sequence` only. Sensor
   counters continue to identify the door epoch.
 - **Out of order.** Arrival order is not event order. Reorder by sensor
-  epoch and extended counter when those fields are present and comparable.
+  epoch and the combined counter when those fields are present and
+  comparable.
 - **Late replay.** A delayed observation of an older frame may add gateway
   coverage to that historical transition. It must not overwrite a newer
   current state. QoS retries reuse `observationId`; they are duplicates, not
@@ -122,7 +132,8 @@ reconstructed from those two frames alone. Missing events never imply safety.
 
 ## Reconciliation outcomes
 
-The reference model in `tests/observations/reconcile.py` returns:
+The reference model in `tests/observations/reconcile.py` expects
+schema-valid observation-v1 records. It returns:
 
 | Status | Meaning |
 | --- | --- |
@@ -140,9 +151,9 @@ whether a counter rollback is a reset or a delayed older frame. It must not
 merge two different digests into one reception.
 
 Reconcile one logical `deviceId` at a time. A mixed-sensor batch is rejected.
-Gateway coverage is keyed by `deviceId`, epoch, `eventType` and extended
-counter so a later epoch can reuse a counter without erasing earlier
-coverage.
+Gateway coverage is keyed by `deviceId`, epoch, `eventType` and the
+combined counter so two transitions in one 256-frame window, or a later
+epoch that reuses a counter, keep distinct coverage.
 
 ## Offline identity limits
 

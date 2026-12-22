@@ -27,7 +27,7 @@
         "digest": "5d37b08969934fe3100eb1ce6f0e71eff56465a1671290202cb65102c1486fa8",
         "authenticated": true,
         "sensorFrameCounter": 80,
-        "sensorExtendedCounter": 80
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -50,7 +50,7 @@
         "digest": "960b2064b5b258a2878d3e23b7aed301b6deada72b42d35ed06cedae1a908259",
         "authenticated": true,
         "sensorFrameCounter": 79,
-        "sensorExtendedCounter": 79
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     },
@@ -73,7 +73,7 @@
         "digest": "960b2064b5b258a2878d3e23b7aed301b6deada72b42d35ed06cedae1a908259",
         "authenticated": true,
         "sensorFrameCounter": 79,
-        "sensorExtendedCounter": 79
+        "sensorExtendedCounter": 0
       },
       "source": "SYNTHETIC_OBSERVATION"
     }

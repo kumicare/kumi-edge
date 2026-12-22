@@ -104,13 +104,13 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255,
-          "description": "MiBeacon 8-bit frame counter. Wraps. Never a global unique identifier."
+          "description": "MiBeacon 8-bit frame counter. Increments on every advertisement and wraps at 255. Never a global unique identifier."
         },
         "sensorExtendedCounter": {
           "type": "integer",
           "minimum": 0,
           "maximum": 16777215,
-          "description": "MiBeacon 24-bit extended counter. Used with the digest to order frames and detect wrap versus reset."
+          "description": "High 24 bits of the MiBeacon 32-bit counter. Increments only when sensorFrameCounter overflows. Order frames by sensorExtendedCounter * 256 + sensorFrameCounter."
         }
       }
     },
