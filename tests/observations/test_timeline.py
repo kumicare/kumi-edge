@@ -108,9 +108,9 @@ class TimelineRules(unittest.TestCase):
     def test_transition_id_is_stable_when_its_first_counter_changes(self):
         timeline = Timeline()
         _, created = timeline.accept(self.record("OPEN", 80, 10), at(11))
-        for counter in (79, 78, 81):
+        for counter, gateway in ((79, "b"), (78, "c"), (81, "b")):
             outcome, new = timeline.accept(
-                self.record("OPEN", counter, counter - 70, "b"), at(20))
+                self.record("OPEN", counter, counter - 70, gateway), at(20))
             self.assertEqual((outcome, new), ("REFRESH", []))
         transitions = timeline.transitions()
         self.assertEqual(len(transitions), 1)
@@ -175,13 +175,14 @@ class TimelineRules(unittest.TestCase):
             self.assertEqual(feed(records)[1], ["NEW_TRANSITION", "AMBIGUOUS"])
 
     def test_distant_unsynced_record_is_ambiguous_and_does_not_block(self):
-        for distance, expected in ((RESET_GAP - 1, "NEW_TRANSITION"),
-                                   (RESET_GAP, "AMBIGUOUS")):
-            for sign in (1, -1):
+        for distance in (RESET_GAP - 1, RESET_GAP):
+            for sign, near in ((1, "NEW_TRANSITION"), (-1, "REFRESH")):
+                expected = near if distance < RESET_GAP else "AMBIGUOUS"
+                event = "CLOSED" if sign == 1 else "OPEN"
                 with self.subTest(distance=distance, sign=sign):
                     timeline, outcomes, _ = feed([
                         (self.record("OPEN", 500, 1), 1),
-                        (self.record("CLOSED", 500 + sign * distance), 2),
+                        (self.record(event, 500 + sign * distance, gateway="b"), 2),
                     ])
                     self.assertEqual(outcomes[1], expected)
                     if expected == "AMBIGUOUS":
@@ -248,8 +249,8 @@ class TimelineRules(unittest.TestCase):
         self.assertEqual(shape(timeline), [("OPEN", [400]), ("CLOSED", [2])])
 
     def test_known_digest_needs_a_clear_time_distance_for_a_reset(self):
-        for seconds, expected in ((101, "AMBIGUOUS"), (160, "AMBIGUOUS"),
-                                  (161, "NEW_TRANSITION")):
+        for seconds, expected in ((101, "AMBIGUOUS"), (115, "AMBIGUOUS"),
+                                  (116, "NEW_TRANSITION")):
             with self.subTest(seconds=seconds):
                 timeline, outcomes, _ = feed([
                     (self.record("OPEN", 3, 1), 1), (self.record("CLOSED", 400, 100), 100),
@@ -262,18 +263,116 @@ class TimelineRules(unittest.TestCase):
                 self.assertEqual(
                     timeline.accept(self.record("CLOSED", 4, 170), at(170))[0], "NEW_TRANSITION")
 
-    def test_lower_counter_with_a_clearly_later_time_is_ambiguous(self):
+    def small_rollback(self, seconds, gateway, low_first, event="CLOSED"):
+        """OPEN 300 at 100 s, then a lower counter; return what the center concludes."""
+        low_seconds = None if seconds is None else 100 + seconds
+        pair = [(self.record("OPEN", 300, 100), 4000),
+                (self.record(event, 150, low_seconds, gateway), 4000)]
+        timeline, outcomes, created = feed(pair[::-1] if low_first else pair)
+        return outcomes[1], timeline.current_state, [item["late"] for item in created]
+
+    def test_one_board_proves_a_small_rollback_at_any_time(self):
+        for seconds in (None, -30, 0, 1, 14, 15, 16, 59, 60, 61, 3600):
+            for low_first in (False, True):
+                for event in ("CLOSED", "OPEN"):
+                    with self.subTest(seconds=seconds, low_first=low_first, event=event):
+                        self.assertEqual(self.small_rollback(seconds, "a", low_first, event),
+                                         ("AMBIGUOUS", None, [False]))
+
+    def test_small_rollback_between_boards_is_never_a_late_message(self):
+        for seconds in (None, 1, 14, 15, 16, 59, 60, 61, 3600):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.small_rollback(seconds, "b", False),
+                                 ("AMBIGUOUS", None, [False]))
+        # The clock shows that it is older, so it really is late.
+        for seconds in (0, -1, -60):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.small_rollback(seconds, "b", False),
+                                 ("NEW_TRANSITION", "OPEN", [False, True]))
+
+    def test_small_rollback_between_boards_with_the_lower_counter_first(self):
+        for seconds in (16, 59, 60, 61, 3600):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.small_rollback(seconds, "b", True),
+                                 ("AMBIGUOUS", None, [False]))
+        # Known limit: these look like a normal change heard by two boards.
+        for seconds in (None, -1, 0, 1, 15):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.small_rollback(seconds, "b", True),
+                                 ("NEW_TRANSITION", "OPEN", [False, False]))
+
+    def test_neighbouring_frames_of_two_boards_need_no_exact_clock(self):
         limit = int(CLOCK_TOLERANCE.total_seconds())
-        low, high = (150, 151)
-        for delta, expected in ((limit, "NEW_TRANSITION"), (limit + 1, "AMBIGUOUS")):
-            pair = [(self.record("OPEN", high, 100), 100 + delta),
-                    (self.record("CLOSED", low, 100 + delta), 100 + delta)]
-            for records in (pair, pair[::-1]):
-                with self.subTest(delta=delta, first=records[0][0]["eventType"]):
-                    timeline, outcomes, _ = feed(records)
-                    self.assertEqual(outcomes, ["NEW_TRANSITION", expected])
-                    if expected == "AMBIGUOUS":
-                        self.assertIsNone(timeline.current_state)
+        for seconds, expected in ((None, "REFRESH"), (0, "REFRESH"), (limit, "REFRESH"),
+                                  (limit + 1, "AMBIGUOUS")):
+            with self.subTest(seconds=seconds):
+                timeline, outcomes, created = feed([
+                    (self.record("CLOSED", 78, 90), 200), (self.record("OPEN", 80, 100), 200),
+                    (self.record("OPEN", 79, None if seconds is None else 100 + seconds, "b"), 200),
+                ])
+                self.assertEqual(outcomes[-1], expected)
+                self.assertEqual(len(created), 2)
+                self.assertEqual(timeline.current_state,
+                                 "OPEN" if expected == "REFRESH" else None)
+
+    def test_state_is_known_again_when_the_counter_passes_the_old_value(self):
+        timeline, outcomes, _ = feed([
+            (self.record("OPEN", 180, 100), 100), (self.record("CLOSED", 1, 130), 130),
+            (self.record("CLOSED", 2, 131, "b"), 131), (self.record("OPEN", 179, 900), 900),
+        ])
+        self.assertEqual(outcomes[1:], ["AMBIGUOUS"] * 3)
+        self.assertIsNone(timeline.current_state)
+        self.assertEqual(timeline.accept(self.record("CLOSED", 181, 901, "b"), at(901))[0],
+                         "NEW_TRANSITION")
+        self.assertEqual(timeline.current_state, "CLOSED")
+
+    def test_frame_from_before_a_rejected_record_does_not_restore_the_state(self):
+        for seconds, expected in ((None, None), (101, None), (130, None), (131, "OPEN")):
+            with self.subTest(seconds=seconds):
+                timeline, outcomes, _ = feed([
+                    (self.record("OPEN", 300, 100), 100),
+                    (self.record("CLOSED", 150, 130, "b"), 131),
+                    (self.record("OPEN", 301, seconds), 132),
+                ])
+                self.assertEqual(outcomes[1:], ["AMBIGUOUS", "REFRESH"])
+                self.assertEqual(timeline.current_state, expected)
+
+    def test_only_the_newest_frame_restores_the_state(self):
+        timeline, outcomes, _ = feed([
+            (self.record("OPEN", 298, 90), 90), (self.record("CLOSED", 297, None, "b"), 100),
+            (self.record("OPEN", 300), 201), (self.record("OPEN", 299, 150, "b"), 202),
+        ])
+        self.assertEqual(outcomes[1:], ["AMBIGUOUS", "REFRESH", "REFRESH"])
+        self.assertIsNone(timeline.current_state)
+
+    def test_evidence_for_a_late_transition(self):
+        closed = self.record("CLOSED", 79)
+        opened = self.record("OPEN", 80)
+        _, outcomes, created = feed([(opened, 200), (closed, 201)])
+        self.assertEqual(outcomes[-1], "NEW_TRANSITION")
+        self.assertTrue(created[-1]["late"])
+        # The receipt time of the higher frame says nothing about the order.
+        _, outcomes, _ = feed([(opened, 200), (self.record("CLOSED", 79, 100, "b"), 201)])
+        self.assertEqual(outcomes[-1], "AMBIGUOUS")
+
+    def test_sequence_restarts_with_every_boot(self):
+        before = self.record("OPEN", 10)
+        after = self.record("CLOSED", 11)
+        before["sequence"], after["sequence"] = 50, 1
+        self.assertEqual(feed([(before, 1), (after, 2)])[1][-1], "AMBIGUOUS")
+        self.assertEqual(reconcile([before, after])["status"], "AMBIGUOUS")
+        after["bootId"] = "00000000-0000-4000-8000-00000000b002"
+        self.assertEqual(feed([(before, 1), (after, 2)])[1][-1], "NEW_TRANSITION")
+        self.assertEqual(reconcile([before, after])["status"], "OK")
+
+    def test_a_board_sequence_orders_epochs_too(self):
+        first = self.record("OPEN", 400, 100)
+        reset = self.record("CLOSED", 2, 200)
+        # Sent after the reset frame, but its clock was set back.
+        stepped = self.record("OPEN", 401, 100)
+        timeline, outcomes, _ = feed([(first, 100), (reset, 200), (stepped, 201)])
+        self.assertEqual(outcomes[-1], "AMBIGUOUS")
+        self.assertIsNone(timeline.current_state)
 
     def test_future_clock_is_not_trusted(self):
         limit = int(CLOCK_TOLERANCE.total_seconds())
@@ -315,16 +414,17 @@ class TimelineRules(unittest.TestCase):
 class SimulatedHouse(unittest.TestCase):
     """Two boards hear a random door; each delivers its own records in order."""
 
-    def simulate(self, seed, unsynced):
+    def simulate(self, seed, unsynced, offsets=(0, 0), reset_after=250, pause=300,
+                 quiet=(5, 400)):
         rng = random.Random(seed)
         record = Records()
         truth, queues = {}, {"a": [], "b": []}
         now, counter, event, order = 0.0, rng.randrange(1, 50), "OPEN", 0
         since_reset = 0
         for _ in range(60):
-            now += rng.uniform(5, 400)
-            if since_reset > 250 and rng.random() < 0.2:
-                now += 300
+            now += rng.uniform(*quiet)
+            if since_reset > reset_after and rng.random() < 0.2:
+                now += pause
                 counter, since_reset = rng.randrange(1, 6), 0
             event = "CLOSED" if event == "OPEN" else "OPEN"
             for _ in range(rng.randrange(1, 12)):
@@ -333,9 +433,9 @@ class SimulatedHouse(unittest.TestCase):
                 counter += step
                 since_reset += step
                 order += 1
-                for board in "ab":
+                for board, offset in zip("ab", offsets):
                     if rng.random() < 0.6:
-                        seconds = None if rng.random() < unsynced else now
+                        seconds = None if rng.random() < unsynced else now + offset
                         item = record(event, counter, seconds, board)
                         truth[item["observationId"]] = order
                         queues[board].append((item, now))
@@ -348,10 +448,10 @@ class SimulatedHouse(unittest.TestCase):
         arrivals.sort(key=lambda pair: pair[1])
         return arrivals, truth
 
-    def check_house(self, unsynced):
+    def check_house(self, unsynced, offsets=(0, 0)):
         ambiguous_synced = synced = 0
         for seed in range(60):
-            arrivals, truth = self.simulate(seed, unsynced)
+            arrivals, truth = self.simulate(seed, unsynced, offsets)
             timeline, outcomes, created = feed(arrivals)
             transitions = timeline.transitions()
             with self.subTest(seed=seed):
@@ -371,14 +471,24 @@ class SimulatedHouse(unittest.TestCase):
                         synced += 1
                         ambiguous_synced += outcome == "AMBIGUOUS"
                 self.assert_true_order(accepted, truth, transitions)
-                if unsynced == 0:
+                self.assertEqual(self.stale_states(arrivals, truth), 0)
+                if unsynced == 0 and offsets == (0, 0):
                     batch = reconcile(accepted)
                     self.assertEqual(batch["status"], "OK")
                     self.assertEqual(batch["transitionTypes"],
                                      [item["eventType"] for item in transitions])
                     self.assertEqual(batch["currentState"], timeline.current_state)
-        # Guards against a rule that hides errors by rejecting most records.
-        self.assertLess(ambiguous_synced, synced * 0.005)
+        return ambiguous_synced / synced
+
+    def stale_states(self, arrivals, truth):
+        """Arrivals after which the center states a wrong current state."""
+        timeline, newest, stale = Timeline(), None, 0
+        for item, received in arrivals:
+            timeline.accept(item, at(received))
+            if newest is None or truth[item["observationId"]] >= truth[newest["observationId"]]:
+                newest = item
+            stale += timeline.current_state not in (None, newest["eventType"])
+        return stale
 
     def assert_true_order(self, accepted, truth, transitions):
         expected, seen = [], set()
@@ -392,10 +502,24 @@ class SimulatedHouse(unittest.TestCase):
         self.assertEqual([c for item in transitions for c in item["counters"]], expected)
 
     def test_synced_boards_match_truth_and_the_batch_model(self):
-        self.check_house(unsynced=0)
+        self.assertEqual(self.check_house(unsynced=0), 0)
 
     def test_some_unsynced_records_never_misorder_the_door(self):
-        self.check_house(unsynced=0.03)
+        # The limits guard against a rule that hides errors by rejecting most records.
+        self.assertLess(self.check_house(unsynced=0.03), 0.02)
+
+    def test_independent_clock_offsets_never_misorder_the_door(self):
+        for offsets, limit in (((0.4, -0.4), 0), ((6, -6), 0), ((-20, 20), 0.5)):
+            with self.subTest(offsets=offsets):
+                self.assertLessEqual(self.check_house(unsynced=0, offsets=offsets), limit)
+
+    def test_fast_small_restarts_never_leave_a_stale_state(self):
+        for unsynced in (0, 0.03, 1):
+            for seed in range(40):
+                arrivals, truth = self.simulate(seed, unsynced, (0.4, -0.4), reset_after=20,
+                                                pause=0, quiet=(0.5, 20))
+                with self.subTest(unsynced=unsynced, seed=seed):
+                    self.assertEqual(self.stale_states(arrivals, truth), 0)
 
 
 if __name__ == "__main__":

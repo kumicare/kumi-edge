@@ -134,13 +134,22 @@ sends while idle. Do not add a time rule before that.
   unchanged.
 - **Repeated digest across a reset.** Equal digests belong to two epochs only
   if a reset is proven between them and the later reception is more than
-  `CLOCK_TOLERANCE` (60 s) after the end of the earlier epoch. Otherwise it may
+  `CLOCK_TOLERANCE` (15 s) after the end of the earlier epoch. Otherwise it may
   be one frame heard through two clocks, which is `AMBIGUOUS`.
 - **Restart from a low counter.** A rollback of fewer than `RESET_GAP` frames is
-  normally a late older frame. If the lower counter was received more than
-  `CLOCK_TOLERANCE` later than a higher one, it is not late: the sensor
-  restarted or a clock is wrong. This is `AMBIGUOUS`, never a silent late
-  record. Records are accepted again when the counter passes the old value.
+  normally an older frame that arrives late. It is not late, but a sensor
+  restart or a wrong clock, in two cases:
+  - One board heard the lower counter after a higher one. `sequence` in the same
+    `(gatewayId, bootId)` proves this without any clock, `SYNCED` or not.
+  - The lower counter was received more than `CLOCK_TOLERANCE` later than a
+    higher one.
+
+  Both are `AMBIGUOUS`, never a silent late record. Records are accepted again
+  when the counter passes the old value.
+- **Clock tolerance.** 15 s follows from the firmware limits: a time reply is
+  accepted for up to 10 s, the wall clock is read in whole seconds, and one reply
+  is used for at most one hour. This assumes a correct time server and has not
+  been measured on a board.
 - **Gateway reboot.** A new `bootId` resets gateway `sequence` only. Sensor
   counters continue to identify the door epoch.
 - **Out of order.** Arrival order is not event order. Reorder by sensor
@@ -160,7 +169,7 @@ schema-valid observation-v1 records. It returns:
 | --- | --- |
 | `OK` | Records classified; `currentState` is the newest logical transition |
 | `CONFLICT` | Same `observationId` with different payload, the same digest decoded as two different events, or mixed `deviceId` values in one batch |
-| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing, including an unsynced or uncorroborated counter rollback, or a lower counter that is clearly later |
+| `AMBIGUOUS` | Dual reports cannot be ordered or correlated without guessing, including an unsynced or uncorroborated counter rollback, or a lower counter that was clearly heard later |
 
 The first valid observation of a transition is enough to form that
 transition. The reconciler does not wait for the other board. A second board
@@ -205,6 +214,10 @@ its reception order for every stored frame that is `RESET_GAP` or more away:
 
 One old `UNSYNCED` record therefore cannot make the whole history ambiguous.
 
+**Reception order of one board.** If `sequence` in the same
+`(gatewayId, bootId)` disagrees with the place that the counter or the clock gives,
+the record is `AMBIGUOUS`.
+
 **Outcome.** Inside an epoch, compare with the neighbours by combined counter:
 
 | Outcome | Case | New transitions |
@@ -212,21 +225,41 @@ One old `UNSYNCED` record therefore cannot make the whole history ambiguous.
 | `DUPLICATE` | Same `observationId` and payload | 0 |
 | `SAME_FRAME` | Same digest, only more gateway coverage | 0 |
 | `REFRESH` | A neighbour has the same type. Also when the new frame is the earliest of the transition | 0 |
-| `NEW_TRANSITION` | No neighbour has the same type | 1 |
+| `NEW_TRANSITION` | No neighbour has the same type. Below the highest counter this needs evidence, see below | 1 |
 | `NEW_TRANSITION` | An opposite frame inside a stored transition. The frames after it become a transition of their own | 2 |
 | `CONFLICT`, `AMBIGUOUS` | As in the table above. No stored transition changes | 0 |
+
+**Evidence for a late transition.** A lower counter does not prove that a record
+is old; after a small restart it can be the current state. A new transition
+below the highest counter of its epoch therefore needs a stored frame with a
+higher counter that was heard later: by `sequence` of the same board and boot, or
+because both are `SYNCED` and the new record is not later. Otherwise it is
+`AMBIGUOUS`. An `UNSYNCED` record from the other board never has this evidence.
 
 A transition ID never changes and is never removed. Only a new transition may
 create a notification. It is late if a newer frame was already stored; a split
 marks both new transitions late.
 
-After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null) until a frame
-newer than all stored ones is accepted. A rejected record is never compared with
-later records, so it cannot block them.
+After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null). It is known
+again when a frame with the highest counter is accepted whose `SYNCED` time is
+later than the rejected record (its receipt time if it has no trusted time). A
+rejected record is never used to place later records, so it cannot block them.
 
-**Known limit.** After a restart that no `SYNCED` record shows, an `UNSYNCED`
-frame with a counter near the old one cannot be recognised and is ordered by its
-counter.
+**Known limits.** A sensor restart below `RESET_GAP` stays undetected only if the
+board that hears the low counter has not delivered any higher counter of this
+epoch in its current boot, and one of these is true:
+
+- The low frame repeats a stored digest or has the type of a neighbour, and it is
+  `UNSYNCED` or was heard within `CLOCK_TOLERANCE` of the last high one. It is
+  taken for an old copy: no message, and the old state stays.
+- Its low record arrives first and the other board then delivers the older high
+  counter within `CLOCK_TOLERANCE`, or without a trusted time on either side. The
+  older state is then announced as current.
+
+This needs a restart, a board that missed all recent frames, and this timing
+together, so it should be rare. The rate is unknown until #12 shows whether the
+sensor restarts its counter at all. It ends with the next record that has a
+trusted time or comes from a board that heard both sides.
 
 ## Offline identity limits
 

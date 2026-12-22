@@ -22,8 +22,9 @@ import json
 RESET_GAP = 200
 
 # Largest clock difference that two SYNCED records may have without being
-# treated as evidence about the counter.
-CLOCK_TOLERANCE = timedelta(seconds=60)
+# treated as evidence about the counter. The firmware accepts a time reply for
+# up to 10 s, reads whole seconds and uses one reply for at most one hour.
+CLOCK_TOLERANCE = timedelta(seconds=15)
 
 
 def combined_counter(frame_or_evidence):
@@ -44,6 +45,11 @@ def frame_signature(observation):
         evidence["sensorExtendedCounter"],
         evidence["authenticated"],
     )
+
+
+def board_boot(observation):
+    """Within one of these, sequence is the reception order without any clock."""
+    return observation["gatewayId"], observation["bootId"]
 
 
 def _empty(status, **extra):
@@ -158,14 +164,18 @@ def reconcile(observations):
             ambiguous=[collision],
         )
 
-    if _lower_counter_clearly_later(ordered_frames):
-        return _empty(
-            "AMBIGUOUS",
-            duplicateCount=len(duplicates),
-            ambiguousCount=1,
-            duplicateObservationIds=duplicates,
-            ambiguous=[{"reason": "LOWER_COUNTER_CLEARLY_LATER"}],
-        )
+    for reason, found in (
+        ("SEQUENCE_CONTRADICTS_COUNTER", _sequence_contradicts_counter(ordered_frames)),
+        ("LOWER_COUNTER_CLEARLY_LATER", _lower_counter_clearly_later(ordered_frames)),
+    ):
+        if found:
+            return _empty(
+                "AMBIGUOUS",
+                duplicateCount=len(duplicates),
+                ambiguousCount=1,
+                duplicateObservationIds=duplicates,
+                ambiguous=[{"reason": reason}],
+            )
 
     transitions, refreshes = _classify(ordered_frames)
     late_ids = _late_observation_ids(observations, ordered_frames)
@@ -245,6 +255,19 @@ def _reception_epochs(observations):
         ends[-1] = synced_time(item)
         epoch_of[item["observationId"]] = len(ends) - 1
     return epoch_of, ends
+
+
+def _sequence_contradicts_counter(ordered_frames):
+    """One board heard a lower counter after a higher one in the same boot."""
+    highest = {}
+    for frame in ordered_frames:
+        for item in frame["observations"]:
+            if item["sequence"] < highest.get(board_boot(item), 0):
+                return True
+        for item in frame["observations"]:
+            key = board_boot(item)
+            highest[key] = max(highest.get(key, 0), item["sequence"])
+    return False
 
 
 def _lower_counter_clearly_later(ordered_frames):

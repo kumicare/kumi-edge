@@ -373,8 +373,8 @@ class ReconciliationFixtures(unittest.TestCase):
             self.assertEqual(result["transitionTypes"], ["OPEN", "CLOSED", "OPEN"])
 
         # The second reception may be the same frame heard through a skewed clock.
-        for stamp, expected in (("00:40:01Z", "AMBIGUOUS"), ("00:41:00Z", "AMBIGUOUS"),
-                                ("00:41:01Z", "OK")):
+        for stamp, expected in (("00:40:01Z", "AMBIGUOUS"), ("00:40:15Z", "AMBIGUOUS"),
+                                ("00:40:16Z", "OK")):
             with self.subTest(stamp=stamp):
                 records = copy.deepcopy(repeated["observations"])
                 records[2]["observedAt"] = "2026-01-01T" + stamp
@@ -387,9 +387,10 @@ class ReconciliationFixtures(unittest.TestCase):
 
     def test_lower_counter_clearly_later_is_not_a_late_record(self):
         restart = next(item for _, item in iter_fixtures() if item["name"] == "low-restart")
-        for stamp, expected in (("01:01:00Z", "OK"), ("01:01:01Z", "AMBIGUOUS")):
+        for stamp, expected in (("01:00:15Z", "OK"), ("01:00:16Z", "AMBIGUOUS")):
             records = copy.deepcopy(restart["observations"][:2])
             records[1]["observedAt"] = "2026-01-01T" + stamp
+            records[1]["gatewayId"] = "gateway-b"
             for arrival in permutations(records):
                 with self.subTest(stamp=stamp, first=arrival[0]["eventType"]):
                     result = reconcile(list(arrival))
@@ -397,6 +398,25 @@ class ReconciliationFixtures(unittest.TestCase):
                     if expected == "AMBIGUOUS":
                         self.assertEqual(result["ambiguous"][0]["reason"],
                                          "LOWER_COUNTER_CLEARLY_LATER")
+
+    def test_one_board_proves_a_small_rollback_without_a_clock(self):
+        restart = next(item for _, item in iter_fixtures() if item["name"] == "low-restart")
+        for synced in (True, False):
+            for sequence, expected in ((13, "AMBIGUOUS"), (11, "OK")):
+                records = copy.deepcopy(restart["observations"][:2])
+                records[1]["sequence"] = sequence
+                records[1]["observedAt"] = "2026-01-01T01:00:01Z"
+                if not synced:
+                    for record in records:
+                        record["clockQuality"], record["observedAt"] = "UNSYNCED", None
+                for arrival in permutations(records):
+                    with self.subTest(synced=synced, sequence=sequence,
+                                      first=arrival[0]["eventType"]):
+                        result = reconcile(list(arrival))
+                        self.assertEqual(result["status"], expected)
+                        if expected == "AMBIGUOUS":
+                            self.assertEqual(result["ambiguous"][0]["reason"],
+                                             "SEQUENCE_CONTRADICTS_COUNTER")
 
     def test_consecutive_protocol_counters_are_distinct_transitions(self):
         both = next(item for _, item in iter_fixtures() if item["name"] == "both")

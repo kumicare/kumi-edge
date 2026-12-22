@@ -14,13 +14,13 @@ from itertools import count
 
 try:
     from .reconcile import (
-        CLOCK_TOLERANCE, RESET_GAP, canonical, combined_counter, frame_signature,
-        synced_time,
+        CLOCK_TOLERANCE, RESET_GAP, board_boot, canonical, combined_counter,
+        frame_signature, synced_time,
     )
 except ImportError:
     from reconcile import (
-        CLOCK_TOLERANCE, RESET_GAP, canonical, combined_counter, frame_signature,
-        synced_time,
+        CLOCK_TOLERANCE, RESET_GAP, board_boot, canonical, combined_counter,
+        frame_signature, synced_time,
     )
 
 
@@ -33,8 +33,10 @@ class Frame:
         self.transition = None
         self.synced = []
         self.received = []
+        self.sequences = []
 
-    def add(self, time, received_at):
+    def add(self, observation, time, received_at):
+        self.sequences.append((board_boot(observation), observation["sequence"]))
         if time is None:
             self.received.append(received_at)
         else:
@@ -48,6 +50,18 @@ class Frame:
     @property
     def latest(self):
         return max(self.synced) if self.synced else max(self.received)
+
+
+    def sequence_step(self, observation):
+        """1: a board heard this frame after the observation, -1: before, 0: unknown."""
+        for board, sequence in self.sequences:
+            if board == board_boot(observation) and sequence != observation["sequence"]:
+                return 1 if sequence > observation["sequence"] else -1
+        return 0
+
+    def heard_after(self, observation, time):
+        return (self.sequence_step(observation) > 0
+                or bool(time and self.synced and time <= self.latest))
 
 
 class Epoch:
@@ -96,13 +110,13 @@ class Epoch:
 class Timeline:
     def __init__(self):
         self.epochs = []
-        self.uncertain = False
+        self.uncertain_until = None
         self._payloads = {}
         self._ids = count(1)
 
     @property
     def current_state(self):
-        if self.uncertain or not self.epochs:
+        if self.uncertain_until or not self.epochs:
             return None
         return self._ordered(self.epochs[-1])[-1].event_type
 
@@ -124,37 +138,38 @@ class Timeline:
         if observation_id in self._payloads:
             if self._payloads[observation_id] == payload:
                 return "DUPLICATE", []
-            return self._reject("CONFLICT")
+            return self._reject("CONFLICT", received_at)
 
         signature = frame_signature(observation)
         digest = observation["frameEvidence"]["digest"]
         for epoch in self.epochs:
             for frame in epoch.frames:
                 if frame.digest == digest and frame.signature != signature:
-                    return self._reject("CONFLICT")
+                    return self._reject("CONFLICT", received_at)
 
         self._payloads[observation_id] = payload
-        if not observation["frameEvidence"]["authenticated"]:
-            return self._reject("AMBIGUOUS")
-
         time = synced_time(observation)
         if time is not None and time - received_at > CLOCK_TOLERANCE:
             time = None
+        if not observation["frameEvidence"]["authenticated"]:
+            return self._reject("AMBIGUOUS", time or received_at)
+
         counter = combined_counter(observation)
         epoch = self._find_epoch(counter, time)
-        if epoch is None or self._repeats_too_soon(epoch, digest, time):
+        if (epoch is None or self._repeats_too_soon(epoch, digest, time)
+                or self._sequence_contradicts(epoch, counter, observation)):
             self.epochs = [item for item in self.epochs if item.frames]
-            return self._reject("AMBIGUOUS")
+            return self._reject("AMBIGUOUS", time or received_at)
         for frame in epoch.frames:
             if frame.counter == counter:
                 if frame.digest != digest:
-                    return self._reject("AMBIGUOUS")
-                frame.add(time, received_at)
+                    return self._reject("AMBIGUOUS", time or received_at)
+                frame.add(observation, time, received_at)
                 return "SAME_FRAME", []
 
         frame = Frame(observation, counter)
-        frame.add(time, received_at)
-        return self._join(epoch, frame)
+        frame.add(observation, time, received_at)
+        return self._join(epoch, frame, observation, time, received_at)
 
     def _find_epoch(self, counter, time):
         if not self.epochs:
@@ -204,26 +219,44 @@ class Timeline:
                     return True
         return False
 
+    def _sequence_contradicts(self, epoch, counter, observation):
+        """The board's own reception order disproves this place in the timeline."""
+        place = (self.epochs.index(epoch), counter)
+        for index, other in enumerate(self.epochs):
+            for frame in other.frames:
+                position = (index, frame.counter)
+                step = frame.sequence_step(observation)
+                if (step > 0 and position < place) or (step < 0 and position > place):
+                    return True
+        return False
+
     def _new_epoch(self, index):
         epoch = Epoch()
         self.epochs.insert(index, epoch)
         return epoch
 
-    def _join(self, epoch, frame):
+    def _join(self, epoch, frame, observation, time, received_at):
         ordered = self._ordered(epoch)
         before = [item for item in ordered if item.counter < frame.counter]
         after = [item for item in ordered if item.counter > frame.counter]
         previous = before[-1] if before else None
         following = after[0] if after else None
+        same = [item for item in (previous, following)
+                if item is not None and item.event_type == frame.event_type]
+        if not same and after and not any(
+                item.heard_after(observation, time) for item in after):
+            # A lower counter alone does not prove a late record. After a small
+            # sensor restart this could be the current state.
+            return self._reject("AMBIGUOUS", time or received_at)
+
         epoch.frames.append(frame)
         late = following is not None or epoch is not self.epochs[-1]
-        if not late:
-            self.uncertain = False
-
-        for neighbour in (previous, following):
-            if neighbour is not None and neighbour.event_type == frame.event_type:
-                frame.transition = neighbour.transition
-                return "REFRESH", []
+        # A frame that may be older than a rejected record proves nothing new.
+        if not late and self.uncertain_until and time and time > self.uncertain_until:
+            self.uncertain_until = None
+        if same:
+            frame.transition = same[0].transition
+            return "REFRESH", []
 
         frame.transition = next(self._ids)
         created = [{"id": frame.transition, "eventType": frame.event_type, "late": late}]
@@ -236,8 +269,8 @@ class Timeline:
             created.append({"id": split, "eventType": following.event_type, "late": True})
         return "NEW_TRANSITION", created
 
-    def _reject(self, outcome):
-        self.uncertain = True
+    def _reject(self, outcome, heard_until):
+        self.uncertain_until = max(heard_until, self.uncertain_until or heard_until)
         return outcome, []
 
     @staticmethod
