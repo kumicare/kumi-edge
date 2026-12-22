@@ -35,6 +35,10 @@ def documented(name):
     return re.search(rf"<!-- test: {name} -->\n```sh\nbash <<'EOF'\n(.*?)^EOF$", readme, re.S | re.M)[1]
 
 
+def without_queue(listing):
+    return [line for line in listing.splitlines() if 'mosquitto.db' not in line and not line.startswith('total ')]
+
+
 @skipUnless(IMAGE, 'Broker tests need Docker: set KUMI_MOSQUITTO_IMAGE to a local Mosquitto image')
 class Migration(BrokerFiles):
     """The VPS before the migration: old listener, old accounts and an old event in the queue."""
@@ -166,6 +170,20 @@ class Migration(BrokerFiles):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('仍在執行', result.stderr)
             self.assertEqual(self.vps('ls -lRn .; cat config/* admin/*'), before)
+
+    def test_nothing_changes_unless_the_backend_has_one_port(self):
+        for edit in ("sed -i '/^MQTT_PORT=/d' admin/backend.env",
+                     "printf 'MQTT_PORT=8883\\nMQTT_PORT=8883\\n' >> admin/backend.env"):
+            with self.subTest(edit=edit):
+                self.vps(edit)
+                before = self.vps('ls -lRn .; cat config/* admin/*')
+                result = self.bash(documented('migrate'))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('MQTT_PORT', result.stderr)
+                self.assertNotIn(self.backend, result.stdout + result.stderr)
+                after = self.vps('ls -lRn .; cat config/* admin/*')
+                # Stopping the broker may save its queue again.
+                self.assertEqual(without_queue(after), without_queue(before))
 
     def test_start_stops_the_broker_when_a_listener_is_missing(self):
         # The old configuration has no 8884.

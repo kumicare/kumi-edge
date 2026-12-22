@@ -8,6 +8,7 @@ cd() { test "$1" = "$root"; }
 cp() { on_vps cp "$@"; }
 mv() { on_vps mv "$@"; }
 sed() { on_vps sed "$@"; }
+grep() { if [[ ${*: -1} == admin/* ]]; then on_vps grep "$@"; else command grep "$@"; fi; }
 ls() { on_vps ls "$@"; }
 install() { on_vps install "$@"; }
 test() { if [ "$1" = -e ]; then on_vps test "$@"; else builtin test "$@"; fi; }

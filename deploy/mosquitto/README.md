@@ -136,6 +136,9 @@ fi
 if test -e config.before-gateways || test -e data.before-gateways; then
   echo '停止：已有備份，先確認上次做到哪一步。沒有改任何檔案。' >&2; exit 1
 fi
+if test "$(grep -c '^MQTT_PORT=' admin/backend.env)" != 1; then
+  echo '停止：admin/backend.env 必須剛好有一行 MQTT_PORT。沒有改任何檔案。' >&2; exit 1
+fi
 cp -a config config.before-gateways
 cp -p admin/backend.env admin/backend.env.before-gateways
 mv data data.before-gateways
@@ -145,6 +148,7 @@ install -o 1883 -g 1883 -m 640 /home/che/kumi-care-deploy/mosquitto.conf config/
 sed -i -e '/^door-sensor:/d' -e '/^care-observer:/d' config/passwords
 # 新版 kumi-center 從這裡取得 port
 sed -i 's/^MQTT_PORT=.*/MQTT_PORT=8884/' admin/backend.env
+grep -qx 'MQTT_PORT=8884' admin/backend.env
 python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-a
 python3 /home/che/kumi-care-deploy/gateway_account.py add gateway-b
 ls -ln config   # acl、mosquitto.conf、passwords 必須是 1883 1883、-rw-r-----
