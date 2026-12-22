@@ -1,23 +1,30 @@
 # 專案狀態與下一步
 
-更新：2026-12-20。這份文件是進度與 repo 分工的單一入口；架構見 [ARCHITECTURE.md](ARCHITECTURE.md)，測試證據見
+更新：2026-12-23。這份文件是進度與 repo 分工的單一入口；架構見 [ARCHITECTURE.md](ARCHITECTURE.md)，舊測試證據見
 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
-## 目前成果
+## 目前狀態（2026-12-23）
 
-AI 智慧居家長照監控系統，以被動感測輔助家人照護。已打通：
+- 正式韌體 [edge_receiver](../firmware/edge_receiver/README.md) 已完成。兩塊板各自經 Wi-Fi 和 MQTT TLS 發送 observation-v1。
+  本機模擬測試通過，兩款板子都能編譯，**尚未在實體板子上執行**。
+- kumi-center 已實作 observation-v1：兩塊板收到同一次開關，只發一則 LINE。目前只在本機測試，部署由維護者進行。
+- 下一步是人工驗收：[逐板測試 #12](phase0/single-board.md)，再[雙板測試 #13](phase0/acceptance.md)。
+
+## 舊 Mac bridge 的成果（2026-10，歷史紀錄）
+
+AI 智慧居家長照監控系統，以被動感測輔助家人照護。當時打通：
 
 `Xiaomi MCCGQ02HL → Mac BLE bridge → TLS MQTT → VPS Mosquitto → 唯讀觀測端`
 
 - BLE 接收、bindkey、AES-CCM 解密已驗證；原始 legacy/python-bridge/decrypt_xiaomi.py 保留。
 - 真實 OPEN／CLOSED 各一筆通過，訂閱內容與 ACK 一致，序號 1／2，無重複； 最大 bridge-to-subscriber 延遲 0.163198 秒。使用者選擇先停在這裡。
-- **10 次循環及長時間可靠度尚未完成**；單次 CLOSED 成功不代表全面可靠。
+- **10 次循環及長時間可靠度沒有完成**，改由新韌體驗收；單次 CLOSED 成功不代表全面可靠。
 - 20 項自動測試通過；真實 broker 的 TLS／ACL、QoS 1、非 retained、 同 eventId 重送及 12 秒網路中斷後重連測試通過。
 - SQLite outbox、詳細事件日誌、唯讀驗收工具與事件契約已完成。
 - Spring Boot、照護事件持久化與 LINE 通知第一版已在獨立的 `../kumi-center` 實作。
   自動化測試、VPS 部署與真實 OPEN/CLOSED → LINE 實收驗收已通過。
 
-2026-12-20：GitHub 與本機已改名為 `kumicare/kumi-edge`。[ESP32-S3 門磁計畫](ARCHITECTURE.md#door-plan)採 ESP-IDF C++ 雙接收。ESP32 與 ESP32-S3 已[實測收到相同廣播](ACCEPTANCE.md#dual-ble)，未解密，尚未接入 MQTT。保留 Python 參考實作及既有 VPS 部署路徑。
+2026-12-20：GitHub 與本機已改名為 `kumicare/kumi-edge`。[ESP32-S3 門磁計畫](ARCHITECTURE.md#door-plan)採 ESP-IDF C++ 雙接收。ESP32 與 ESP32-S3 當天[實測收到相同廣播](ACCEPTANCE.md#dual-ble)，當時未解密，也未接入 MQTT。保留 Python 參考實作及既有 VPS 部署路徑。
 
 ## 攝像頭 ETL 實驗（2026-10-02）
 
@@ -60,8 +67,9 @@ context prompt；只記錄私密設定位置，不能附憑證或家庭影像。
 
 - 本文件：目前進度、所有權與下一步。
 - [ARCHITECTURE.md](ARCHITECTURE.md)：資料流、技術決策與可靠度邊界。
-- [ACCEPTANCE.md](ACCEPTANCE.md)：驗收方法、結果與尚未驗證的範圍。
-- [SPRING_BOOT_HANDOFF.md](SPRING_BOOT_HANDOFF.md)：下一階段的契約、設定與任務拆分。
+- [ACCEPTANCE.md](ACCEPTANCE.md)：舊 Mac bridge、雙板廣播比對與攝影機的測試紀錄。
+- [SPRING_BOOT_HANDOFF.md](SPRING_BOOT_HANDOFF.md)：第一版 v1 後端的交接紀錄（歷史）。
+- [phase0/single-board.md](phase0/single-board.md)、[phase0/acceptance.md](phase0/acceptance.md)：新韌體的驗收步驟與結果。
 
 使用者已授權 Spring Boot integration 與 VPS 部署。後端進度見
 [`kumi-center`](../../kumi-center/README.md)；上述實體可靠性限制仍保留。

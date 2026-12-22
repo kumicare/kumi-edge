@@ -2,6 +2,14 @@
 
 ## Data flow
 
+Current target: MCCGQ02HL -> BLE -> two boards with [edge_receiver](../firmware/edge_receiver/README.md) -> TLS MQTT /
+Mosquitto -> kumi-center -> Supabase PostgreSQL -> deterministic rules -> LINE. The boards send
+[observation-v1](../contracts/observations/README.md). This path has not been tested with real boards yet, see
+[ROADMAP](ROADMAP.md).
+
+The rest of this section, "Event contract", "Durable delivery" and "Limits and failure behavior" describe the Mac bridge
+with v1 events. They are kept as a reference.
+
 MVP target: MCCGQ02HL -> BLE -> Mac Python bridge -> TLS MQTT / VPS Mosquitto -> Spring Boot
 ingestion -> Supabase PostgreSQL -> deterministic rules -> LINE. Hermes reads history for summaries
 outside the critical alert path. The single-node port preserves v1. Dual reception requires a separate observation contract. Camera identity/rules remain deferred; a user-authorized camera transport
@@ -115,7 +123,10 @@ changes use kumi-center/sql.
   rules. Never disable TLS checks to make connectivity pass.
 
 <a id="door-plan"></a>
-## ESP32 系列門磁重寫計畫（2026-12-20，雙板掃描階段）
+## ESP32 系列門磁重寫計畫（2026-12-20 的計畫）
+
+第 1 到 3 節是當時的計畫。韌體與後端已依此完成程式，現況見 [PROJECT_CONTEXT](PROJECT_CONTEXT.md)，
+實體驗收見 [ROADMAP](ROADMAP.md)。
 
 目標是讓既有 ESP32 與 ESP32-S3 同時接收同一顆 MCCGQ02HL，任一節點收到即可處理。
 保留米家備援，Mac Python bridge 作對照與回退。只移植 BLE 到 MQTT 的工作。
@@ -130,7 +141,7 @@ Mosquitto、Spring Boot、資料庫、LINE 和攝影機仍在各自原有的平�
 
 ### 2. 單板相容版本
 
-目前 `firmware/ble_probe/` 是獨立的 ESP-IDF C++ 接收測試，正式移植再按以下責任拆分。
+當時只有 `firmware/ble_probe/`，它是獨立的 ESP-IDF C++ 接收測試，正式移植再按以下責任拆分。
 `main/` 負責啟動與組裝，`components/` 依下列責任拆分。
 
 | 模組 | 工作與驗收 |

@@ -1,4 +1,9 @@
-# Spring Boot integration boundary
+# Spring Boot integration boundary (historical, v1)
+
+**This describes the first version from October 2026: the Mac bridge with v1 events.** The current path is the two boards
+with [observation-v1](../contracts/observations/README.md), the accounts and listeners in
+[the broker guide](../deploy/mosquitto/README.md), and the current kumi-center. The topic, accounts and port below
+are not valid for it.
 
 The bridge remains responsible for BLE-to-MQTT only. The user authorized the next phase on
 2026-10-01: independent [`kumi-center`](../../kumi-center/README.md) now implements ingestion,
