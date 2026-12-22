@@ -94,7 +94,7 @@ class Outbox {
     IndexEntry index_[kMaxIndex]{};
     uint8_t payload_buf_[kMaxPayloadLen]{};
     uint8_t id_buf_[kMaxIdLen]{};
-    uint8_t slot_buf_[kSlotSize]{};
+    mutable uint8_t slot_buf_[kSlotSize]{};
     uint8_t scratch_payload_[kMaxPayloadLen]{};
     uint8_t salvage_payload_[kMaxIndex][kMaxPayloadLen]{};
     size_t bank_size_ = 0;
@@ -138,6 +138,9 @@ class Outbox {
     OutboxStatus persist_counters();
     uint8_t state_rank(DeliveryState state) const;
     void apply_salvage_record(const IndexEntry &decoded);
+    bool salvage_has_terminal(const uint8_t *id, size_t id_len, uint64_t sequence) const;
+    size_t count_committed_slots(size_t bank) const;
+    size_t choose_salvage_dest() const;
 };
 
 inline const char *outbox_status_name(OutboxStatus status) {

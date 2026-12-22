@@ -8,6 +8,12 @@ namespace kumi {
 FakeFlash::FakeFlash(size_t size, size_t sector_size)
     : sector_size_(sector_size), data_(size, 0xFF), user_nvs_(kUserNvsSize, 0xA5) {}
 
+void FakeFlash::restore_bytes(const std::vector<uint8_t> &bytes) {
+    if (bytes.size() == data_.size())
+        data_ = bytes;
+    clear_faults();
+}
+
 void FakeFlash::reset_erased() {
     std::fill(data_.begin(), data_.end(), 0xFF);
     std::fill(user_nvs_.begin(), user_nvs_.end(), 0xA5);

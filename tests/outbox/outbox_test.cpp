@@ -427,6 +427,50 @@ void test_salvage_honors_retired_records() {
     assert(recovered.broker_acked_count() <= 2);
 }
 
+void test_cross_bank_salvage_matches_live_state() {
+    FakeFlash flash(64 * 1024, 4096);
+    Outbox::Config config = test_config(4);
+    config.acked_history = 2;
+    Outbox box(flash, config);
+    assert(box.open() == OutboxStatus::Ok);
+    const auto payload = bytes_of("door");
+    std::vector<std::string> ids;
+    for (int step = 0; step < 80; ++step) {
+        const std::string id = "id" + std::to_string(step);
+        ids.push_back(id);
+        assert(box.enqueue(reinterpret_cast<const uint8_t *>(id.data()), id.size(), payload.data(),
+                           payload.size()) == OutboxStatus::Ok);
+        if (step >= 2) {
+            const std::string &acked = ids[static_cast<size_t>(step - 2)];
+            assert(box.mark_broker_acked(reinterpret_cast<const uint8_t *>(acked.data()),
+                                         acked.size()) == OutboxStatus::Ok);
+        }
+
+        FakeFlash copy(64 * 1024, 4096);
+        copy.restore_bytes(flash.bytes());
+        damage_headers(copy);
+        Outbox recovered(copy, config);
+        assert(recovered.open() == OutboxStatus::Ok);
+        assert(recovered.pending_count() == box.pending_count());
+        assert(recovered.broker_acked_count() == box.broker_acked_count());
+        for (const std::string &known : ids) {
+            ObservationView live{};
+            ObservationView salvaged{};
+            const OutboxStatus live_status =
+                box.get(reinterpret_cast<const uint8_t *>(known.data()), known.size(), &live);
+            const OutboxStatus salvaged_status = recovered.get(
+                reinterpret_cast<const uint8_t *>(known.data()), known.size(), &salvaged);
+            assert(live_status == salvaged_status);
+            if (live_status == OutboxStatus::Ok) {
+                assert(live.state == salvaged.state);
+                assert(live.payload_len == salvaged.payload_len);
+                assert(std::memcmp(live.payload, salvaged.payload, live.payload_len) == 0);
+            }
+        }
+    }
+    assert(flash.user_nvs_intact());
+}
+
 void test_salvage_many_ids_after_header_damage() {
     FakeFlash flash(256 * 1024, 4096);
     Outbox::Config config = test_config(8);
@@ -489,5 +533,6 @@ int main() {
     test_overflow_does_not_erase();
     test_salvage_honors_retired_records();
     test_salvage_many_ids_after_header_damage();
+    test_cross_bank_salvage_matches_live_state();
     return 0;
 }

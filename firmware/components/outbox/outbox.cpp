@@ -513,6 +513,8 @@ void Outbox::apply_salvage_record(const IndexEntry &decoded) {
             index_[existing] = IndexEntry{};
         return;
     }
+    if (salvage_has_terminal(decoded.id, decoded.id_len, decoded.sequence))
+        return;
     if (existing >= 0) {
         if (decoded.sequence < index_[existing].sequence)
             return;
@@ -525,6 +527,48 @@ void Outbox::apply_salvage_record(const IndexEntry &decoded) {
     const int slot = find_free();
     if (slot >= 0)
         index_[slot] = decoded;
+}
+
+bool Outbox::salvage_has_terminal(const uint8_t *id, size_t id_len, uint64_t sequence) const {
+    for (size_t bank = 0; bank < 2; ++bank) {
+        const size_t start = bank_offset(bank) + kBankHeaderSize;
+        const size_t end = bank_offset(bank) + bank_size_;
+        for (size_t cursor = start; cursor + kSlotSize <= end; cursor += kSlotSize) {
+            if (!storage_.read(cursor, slot_buf_, kSlotSize))
+                return false;
+            IndexEntry decoded;
+            if (!decode_observation(slot_buf_, &decoded))
+                continue;
+            if (decoded.id_len != id_len || std::memcmp(decoded.id, id, id_len) != 0)
+                continue;
+            if ((decoded.state == DeliveryState::BackendCommitted ||
+                 decoded.state == DeliveryState::Retired) &&
+                decoded.sequence >= sequence)
+                return true;
+        }
+    }
+    return false;
+}
+
+size_t Outbox::count_committed_slots(size_t bank) const {
+    size_t count = 0;
+    const size_t start = bank_offset(bank) + kBankHeaderSize;
+    const size_t end = bank_offset(bank) + bank_size_;
+    for (size_t cursor = start; cursor + kSlotSize <= end; cursor += kSlotSize) {
+        if (!storage_.read(cursor, slot_buf_, kSlotSize))
+            return count;
+        if (slot_buf_[kSlotSize - 1] == kCommitMark)
+            ++count;
+    }
+    return count;
+}
+
+size_t Outbox::choose_salvage_dest() const {
+    if (bank_is_blank(0))
+        return 0;
+    if (bank_is_blank(1))
+        return 1;
+    return count_committed_slots(0) <= count_committed_slots(1) ? 0 : 1;
 }
 
 OutboxStatus Outbox::salvage() {
@@ -565,7 +609,7 @@ OutboxStatus Outbox::salvage() {
             return OutboxStatus::StorageError;
     }
 
-    const size_t dest = 1;
+    const size_t dest = choose_salvage_dest();
     const OutboxStatus erased = erase_bank(dest);
     if (erased != OutboxStatus::Ok)
         return erased;

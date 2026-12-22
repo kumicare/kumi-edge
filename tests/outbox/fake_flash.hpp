@@ -23,6 +23,7 @@ class FakeFlash : public Storage {
     bool erase_sector(size_t sector_index) override;
 
     void reset_erased();
+    void restore_bytes(const std::vector<uint8_t> &bytes);
     void tear_next_write_after(size_t bytes);
     void fail_writes_after(int successful_writes);
     void clear_faults();
