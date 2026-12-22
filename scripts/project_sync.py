@@ -3,7 +3,8 @@ import json
 import subprocess
 
 PROJECT = "PVT_kwDOFAv9mc4Bwts3"
-ROLES = {"dot": "Dot", "codex": "Codex", "claude": "Claude Code", "grok": "Grok Bot"}
+ROLES = {"dot": "Dot", "codex": "Codex", "claude": "Claude Code", "grok": "Grok Bot",
+         "gemini": "Gemini"}
 QUERY = """
 query {
   organization(login:"kumicare") {

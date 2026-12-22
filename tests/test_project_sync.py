@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from project_sync import stage, rows
+from project_sync import stage, rows, role
 
 
 class Dashboard(TestCase):
@@ -24,6 +24,10 @@ class Dashboard(TestCase):
         self.assertEqual(self.review(None, "CLEAN"), "待審查")
         self.assertEqual(self.review("FAILURE"), "待修正")
         self.assertEqual(self.review("FAILURE", description="Maintainer-only path changed"), "待確認")
+
+    def test_gemini_owner_and_reviewer(self):
+        for prefix in ("agent:", "review:"):
+            self.assertEqual(role({prefix + "gemini"}, prefix), "Gemini")
 
     def test_issue_state(self):
         self.assertEqual(stage(self.issue, None)[0], "待開發")
