@@ -17,7 +17,7 @@ or raw advertisements. Never commit bindkeys, Xiaomi tokens, passwords, private 
 
 ## Architecture and safety
 
-The deployed backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-brain-sql;
+The deployed backend is a Spring Boot modular monolith. Database migrations belong to ../kumi-center/sql;
 existing Hermes/LINE integration belongs to ../kumi-tools. Sensor -> MQTT -> deterministic backend
 rules -> LINE. No direct bridge-to-LINE, no Hermes/LLM final safety decisions. This is auxiliary
 care, never a replacement for human care or emergency response. Missing events do not imply safety.
