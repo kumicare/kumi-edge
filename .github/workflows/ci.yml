@@ -28,13 +28,28 @@ jobs:
       - run: bash scripts/check.sh
       - name: Scan tracked files for secrets
         run: docker run --rm -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /src --redact --no-banner
-  firmware:
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          list=$(bash scripts/build_ci.sh --list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+  build:
+    needs: apps
     strategy:
       fail-fast: false
       matrix:
         board: [esp32, esp32s3]
+        app: ${{ fromJSON(needs.apps.outputs.list) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,14 +64,31 @@ jobs:
           path: |
             ~/.platformio/platforms
             ~/.platformio/packages
-            ~/.platformio/.cache
-          key: platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-${{ hashFiles('firmware/**/platformio.ini', 'tests/**/platformio.ini') }}
-          restore-keys: |
-            platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-
-      - name: Compile probe and module harnesses, enforce app size
+          key: platformio-${{ runner.os }}-${{ matrix.board }}-pio-${{ env.PIO_VERSION }}-${{ hashFiles('firmware/ble_probe/platformio.ini') }}
+      - name: Compile and enforce app size
         env:
-          CI_BUILD_JOBS: '2'
-        run: bash scripts/build_ci.sh ${{ matrix.board }}
+          BOARD: ${{ matrix.board }}
+          APP: ${{ matrix.app }}
+        run: bash scripts/build_ci.sh "$BOARD" "$APP"
+  # Required status names. Passes only if every build of both boards succeeded.
+  firmware:
+    needs: [apps, build]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32s3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every app build
+        env:
+          APPS: ${{ needs.apps.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "apps=$APPS build=$BUILD"
+          test "$APPS" = success
+          test "$BUILD" = success
   ownership:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
