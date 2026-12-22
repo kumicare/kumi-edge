@@ -419,6 +419,26 @@ class TimelineRules(unittest.TestCase):
                     self.assertEqual(outcomes[1:], ["CONFLICT", "NEW_TRANSITION"])
                     self.assertEqual(timeline.current_state, state)
 
+    def test_state_stays_unknown_without_a_trusted_later_time(self):
+        first = self.record("OPEN", 10, 100)
+        conflict = copy.deepcopy(first)
+        conflict["rssi"] = -99
+        ambiguous = self.record("CLOSED", 10, None, "b")
+        for rejected, outcome in ((conflict, "CONFLICT"), (ambiguous, "AMBIGUOUS")):
+            with self.subTest(outcome=outcome):
+                timeline, outcomes, created = feed([
+                    (first, 100), (rejected, 200),
+                    (self.record("CLOSED", 11), 300),
+                    (self.record("OPEN", 12, 1000), 400),
+                    (self.record("CLOSED", 13), 90000),
+                ])
+                self.assertEqual(outcomes[1:], [outcome] + ["NEW_TRANSITION"] * 3)
+                self.assertEqual([item["late"] for item in created], [False] * 4)
+                self.assertIsNone(timeline.current_state)
+                self.assertEqual(
+                    timeline.accept(self.record("CLOSED", 14, 90001), at(90001))[0], "REFRESH")
+                self.assertEqual(timeline.current_state, "CLOSED")
+
     def test_late_record_does_not_clear_uncertainty(self):
         timeline, _, _ = feed([
             (self.record("OPEN", 400, 100), 100), (self.record("CLOSED", 900), 101),

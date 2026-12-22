@@ -244,7 +244,14 @@ After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null). It is known
 again when a frame with the highest counter is accepted whose `SYNCED` time is
 later than the rejected record (its receipt time if it has no trusted time). For
 `CONFLICT` it is always the receipt time, because a contradictory record cannot
-prove when it was heard. A rejected record is never used to place later records, so it cannot block them.
+prove when it was heard. A rejected record is never used to place later records,
+so it cannot block them.
+
+There is no timeout. Without such a trusted time the state stays unknown, for
+example while no board has a synced clock or while every `observedAt` is in the
+future and therefore not trusted. This is chosen on purpose: receipt alone cannot
+show that a frame is newer than the rejected record. Only the current state is
+held back. New transitions are still stored and may still create notifications.
 
 **Known limits.** A sensor restart below `RESET_GAP` stays undetected only if the
 board that hears the low counter has not delivered any higher counter of this
