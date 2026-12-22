@@ -55,6 +55,10 @@
       "source": "SYNTHETIC_OBSERVATION"
     }
   ],
+  "receivedAt": [
+    "2026-01-01T00:03:31Z",
+    "2026-01-01T00:03:31Z"
+  ],
   "expect": {
     "status": "AMBIGUOUS",
     "logicalTransitionCount": 0,
@@ -66,5 +70,27 @@
     "lateCount": 0,
     "transitionTypes": [],
     "gatewayCoverage": {}
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "AMBIGUOUS"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "OPEN",
+        "counters": [
+          50
+        ]
+      }
+    ],
+    "currentState": null
   }
 }

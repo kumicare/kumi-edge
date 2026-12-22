@@ -1,0 +1,104 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "neighbour-repeats",
+  "description": "Each board heard a different repeat of one opening and the lower counter arrives second. The first counter of the transition changes, so it cannot be the transition ID.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a301",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:10:00.200Z",
+      "monotonicMs": 1000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "841ebffcc26cf939679fe857f086ce0e264d9fe95618ac430daa51831e79a042",
+        "authenticated": true,
+        "sensorFrameCounter": 80,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b302",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 2,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:10:00.100Z",
+      "monotonicMs": 2000,
+      "rssi": -72,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "8e9e9b02911b01113c8c9384ff2d820687474b51edd9b8a42b3a7cd77604c2b0",
+        "authenticated": true,
+        "sensorFrameCounter": 79,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "receivedAt": [
+    "2026-01-01T00:10:01Z",
+    "2026-01-01T00:10:02Z"
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 1,
+    "refreshCount": 1,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 1,
+    "transitionTypes": [
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:OPEN:79": [
+        "gateway-a",
+        "gateway-b"
+      ]
+    }
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "REFRESH"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "OPEN",
+        "counters": [
+          79,
+          80
+        ]
+      }
+    ],
+    "currentState": "OPEN"
+  }
+}
