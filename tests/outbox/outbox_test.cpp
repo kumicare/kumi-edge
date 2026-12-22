@@ -17,6 +17,7 @@ using kumi::OutboxStatus;
 Outbox::Config test_config(size_t capacity = 2) {
     Outbox::Config config;
     config.capacity = capacity;
+    config.acked_history = capacity;
     config.max_erases = 10000;
     return config;
 }
@@ -164,6 +165,7 @@ void test_overflow_is_explicit() {
     Outbox recovered(flash, test_config(2));
     assert(recovered.open() == OutboxStatus::Ok);
     assert(recovered.occupied_count() == 2);
+    assert(recovered.overflow_count() >= 1);
     assert(recovered.get(a.data(), a.size(), &view) == OutboxStatus::Ok);
     assert(recovered.get(c.data(), c.size(), &view) == OutboxStatus::NotFound);
     assert(flash.user_nvs_intact());
@@ -226,7 +228,7 @@ void test_capacity_and_wear_and_nvs() {
     Outbox box(flash, config);
     assert(box.open() == OutboxStatus::Ok);
 
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 40; ++i) {
         const std::string id = "n" + std::to_string(i);
         const std::string payload = "p" + std::to_string(i);
         assert(box.enqueue(reinterpret_cast<const uint8_t *>(id.data()), id.size(),
@@ -287,6 +289,112 @@ void test_capacity_and_wear_and_nvs() {
     assert(blank.erase_ops() == 0);
 }
 
+void test_puback_does_not_block_new_pending() {
+    FakeFlash flash;
+    Outbox box(flash, test_config(2));
+    assert(box.open() == OutboxStatus::Ok);
+    const auto payload = bytes_of("door");
+    for (int i = 0; i < 3; ++i) {
+        const std::string id = "p" + std::to_string(i);
+        assert(box.enqueue(reinterpret_cast<const uint8_t *>(id.data()), id.size(), payload.data(),
+                           payload.size()) == OutboxStatus::Ok);
+        assert(box.mark_broker_acked(reinterpret_cast<const uint8_t *>(id.data()), id.size()) ==
+               OutboxStatus::Ok);
+        ObservationView view{};
+        assert(box.get(reinterpret_cast<const uint8_t *>(id.data()), id.size(), &view) ==
+               OutboxStatus::Ok);
+        assert(view.state == DeliveryState::BrokerAcked);
+    }
+    const auto next = bytes_of("p3");
+    assert(box.enqueue(next.data(), next.size(), payload.data(), payload.size()) ==
+           OutboxStatus::Ok);
+    assert(box.pending_count() == 1);
+
+    Outbox recovered(flash, test_config(2));
+    assert(recovered.open() == OutboxStatus::Ok);
+    const auto after = bytes_of("p4");
+    assert(recovered.enqueue(after.data(), after.size(), payload.data(), payload.size()) ==
+           OutboxStatus::Ok);
+    assert(flash.user_nvs_intact());
+}
+
+void test_wear_budget_survives_reboot() {
+    FakeFlash flash;
+    Outbox::Config config = test_config(2);
+    config.max_erases = 8;
+    for (int boot = 0; boot < 6; ++boot) {
+        Outbox box(flash, config);
+        const OutboxStatus opened = box.open();
+        if (opened == OutboxStatus::WearLimit)
+            break;
+        assert(opened == OutboxStatus::Ok);
+        for (int i = 0; i < 20; ++i) {
+            const std::string id = "w" + std::to_string(boot) + "-" + std::to_string(i);
+            const auto payload = bytes_of("x");
+            OutboxStatus status = box.enqueue(reinterpret_cast<const uint8_t *>(id.data()),
+                                              id.size(), payload.data(), payload.size());
+            if (status == OutboxStatus::WearLimit)
+                break;
+            if (status != OutboxStatus::Ok)
+                break;
+            status = box.mark_broker_acked(reinterpret_cast<const uint8_t *>(id.data()), id.size());
+            if (status != OutboxStatus::Ok)
+                break;
+            status =
+                box.mark_backend_committed(reinterpret_cast<const uint8_t *>(id.data()), id.size());
+            if (status != OutboxStatus::Ok)
+                break;
+        }
+    }
+    assert(flash.erase_ops() <= config.max_erases);
+    assert(flash.user_nvs_intact());
+}
+
+void test_open_rejects_tight_slot_budget() {
+    FakeFlash flash(8 * 1024, 4096);
+    Outbox::Config config = test_config(7);
+    Outbox box(flash, config);
+    assert(box.open() == OutboxStatus::InvalidArgument);
+}
+
+void test_torn_first_header_reformats() {
+    FakeFlash flash;
+    flash.tear_next_write_after(4);
+    Outbox box(flash, test_config());
+    assert(box.open() == OutboxStatus::StorageError);
+    flash.clear_faults();
+    Outbox recovered(flash, test_config());
+    assert(recovered.open() == OutboxStatus::Ok);
+    assert(recovered.pending_count() == 0);
+    assert(recovered.reformat_count() >= 1);
+    const auto id = bytes_of("after-tear");
+    const auto payload = bytes_of("ok");
+    assert(recovered.enqueue(id.data(), id.size(), payload.data(), payload.size()) ==
+           OutboxStatus::Ok);
+    assert(flash.user_nvs_intact());
+}
+
+void test_view_lifetime_documented_by_copy() {
+    FakeFlash flash;
+    Outbox box(flash, test_config());
+    assert(box.open() == OutboxStatus::Ok);
+    const auto id = bytes_of("view-1");
+    const auto payload = bytes_of("first");
+    assert(box.enqueue(id.data(), id.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    ObservationView view{};
+    assert(box.peek_pending(&view) == OutboxStatus::Ok);
+    std::vector<uint8_t> copied_id(view.id, view.id + view.id_len);
+    std::vector<uint8_t> copied_payload(view.payload, view.payload + view.payload_len);
+    const auto id2 = bytes_of("view-2");
+    const auto payload2 = bytes_of("second");
+    assert(box.enqueue(id2.data(), id2.size(), payload2.data(), payload2.size()) ==
+           OutboxStatus::Ok);
+    ObservationView again{};
+    assert(box.get(copied_id.data(), copied_id.size(), &again) == OutboxStatus::Ok);
+    assert(again.payload_len == copied_payload.size());
+    assert(std::memcmp(again.payload, copied_payload.data(), copied_payload.size()) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -298,5 +406,10 @@ int main() {
     test_puback_is_not_backend_commit();
     test_same_id_conflict_keeps_original();
     test_capacity_and_wear_and_nvs();
+    test_puback_does_not_block_new_pending();
+    test_wear_budget_survives_reboot();
+    test_open_rejects_tight_slot_budget();
+    test_torn_first_header_reformats();
+    test_view_lifetime_documented_by_copy();
     return 0;
 }

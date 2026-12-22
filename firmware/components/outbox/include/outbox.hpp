@@ -21,6 +21,7 @@ enum class DeliveryState : uint8_t {
     Pending = 1,
     BrokerAcked = 2,
     BackendCommitted = 3,
+    Retired = 4,
 };
 
 struct ObservationView {
@@ -34,16 +35,25 @@ struct ObservationView {
 
 // Bounded durable observation queue. Persist ID and payload bytes before send.
 // PUBACK marks broker receipt only; backend commit is a separate transition.
+// Capacity limits pending records. BrokerAcked history is bounded so PUBACK
+// without a backend-commit downlink cannot block new observations forever.
 // Overflow is explicit: pending records are never dropped to make room.
+//
+// Single owner task only. Callers must post work to that task. ObservationView
+// pointers are valid only until the next Outbox call. Do not invoke from a BLE
+// callback: flash erase/program can block for tens of milliseconds.
 class Outbox {
   public:
     static constexpr size_t kMaxIdLen = 36;
     static constexpr size_t kMaxPayloadLen = 512;
-    static constexpr size_t kMaxCapacity = 32;
+    static constexpr size_t kMaxPending = 32;
+    static constexpr size_t kMaxAckedHistory = 32;
+    static constexpr size_t kMaxIndex = kMaxPending + kMaxAckedHistory;
     static constexpr size_t kSlotSize = 576;
 
     struct Config {
         size_t capacity = 16;
+        size_t acked_history = 16;
         uint32_t max_erases = 100000;
     };
 
@@ -62,6 +72,9 @@ class Outbox {
     size_t occupied_count() const;
     uint32_t overflow_count() const { return overflow_count_; }
     uint32_t erase_count() const { return erase_count_; }
+    uint32_t corrupt_count() const { return corrupt_count_; }
+    uint32_t acked_retired_count() const { return acked_retired_count_; }
+    uint32_t reformat_count() const { return reformat_count_; }
     bool overflowed() const { return overflow_count_ > 0; }
     bool opened() const { return opened_; }
 
@@ -78,9 +91,11 @@ class Outbox {
 
     Storage &storage_;
     Config config_;
-    IndexEntry index_[kMaxCapacity]{};
+    IndexEntry index_[kMaxIndex]{};
     uint8_t payload_buf_[kMaxPayloadLen]{};
     uint8_t id_buf_[kMaxIdLen]{};
+    uint8_t slot_buf_[kSlotSize]{};
+    uint8_t scratch_payload_[kMaxPayloadLen]{};
     size_t bank_size_ = 0;
     size_t active_bank_ = 0;
     uint32_t generation_ = 0;
@@ -88,22 +103,36 @@ class Outbox {
     uint64_t next_sequence_ = 1;
     uint32_t overflow_count_ = 0;
     uint32_t erase_count_ = 0;
+    uint32_t corrupt_count_ = 0;
+    uint32_t acked_retired_count_ = 0;
+    uint32_t reformat_count_ = 0;
     bool opened_ = false;
 
     size_t bank_offset(size_t bank) const { return bank * bank_size_; }
     size_t slots_per_bank() const;
+    size_t sectors_per_bank() const;
+    size_t max_live() const { return config_.capacity + config_.acked_history; }
     OutboxStatus format_bank(size_t bank, uint32_t generation);
     OutboxStatus load_bank(size_t bank);
     OutboxStatus recover();
+    OutboxStatus salvage();
     OutboxStatus append_record(const IndexEntry &entry, const uint8_t *payload);
+    OutboxStatus append_stats();
     OutboxStatus compact();
     OutboxStatus erase_bank(size_t bank);
     OutboxStatus write_bank_header(size_t bank, uint32_t generation);
+    OutboxStatus retire_oldest_acked();
     bool read_bank_header(size_t bank, uint32_t *generation) const;
+    bool bank_is_blank(size_t bank) const;
+    bool slot_is_erased(const uint8_t *slot) const;
+    bool decode_observation(const uint8_t *slot, IndexEntry *entry) const;
+    bool scan_has_committed_record() const;
     int find_id(const uint8_t *id, size_t id_len) const;
     int find_free() const;
+    int find_oldest_acked() const;
     bool fill_view(const IndexEntry &entry, ObservationView *out);
     bool valid_id(const uint8_t *id, size_t id_len) const;
+    bool ensure_append_space();
 };
 
 inline const char *outbox_status_name(OutboxStatus status) {
