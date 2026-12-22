@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -493,6 +494,326 @@ void test_salvage_many_ids_after_header_damage() {
     assert(flash.user_nvs_intact());
 }
 
+void test_observation_v1_fixtures_and_limits() {
+    // Representative compact observation-v1 records from contracts/observations/fixtures/.
+    const std::vector<std::pair<const char *, const char *>> fixtures = {
+        {"00000000-0000-4000-8000-00000000a002",
+         "{\"contractVersion\":\"observation-v1\",\"observationId\":"
+         "\"00000000-0000-4000-8000-00000000a002\",\"deviceId\":\"front-door\","
+         "\"gatewayId\":\"gateway-a\",\"bootId\":\"00000000-0000-4000-8000-00000000a0b1\","
+         "\"bootCounter\":1,\"sequence\":1,\"sensorType\":\"DOOR_CONTACT\",\"eventType\":\"OPEN\","
+         "\"clockQuality\":\"SYNCED\",\"observedAt\":\"2026-01-01T00:00:01Z\","
+         "\"monotonicMs\":1500,\"rssi\":-58,\"frameEvidence\":{\"digestAlg\":\"SHA-256\","
+         "\"digest\":\"ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc\","
+         "\"authenticated\":true,\"sensorFrameCounter\":10,\"sensorExtendedCounter\":0},"
+         "\"source\":\"SYNTHETIC_OBSERVATION\"}"},
+        {"00000000-0000-4000-8000-00000000a060",
+         "{\"contractVersion\":\"observation-v1\",\"observationId\":"
+         "\"00000000-0000-4000-8000-00000000a060\",\"deviceId\":\"front-door\","
+         "\"gatewayId\":\"gateway-a\",\"bootId\":\"00000000-0000-4000-8000-00000000a0b1\","
+         "\"bootCounter\":1,\"sequence\":1,\"sensorType\":\"DOOR_CONTACT\","
+         "\"eventType\":\"CLOSED\",\"clockQuality\":\"SYNCED\","
+         "\"observedAt\":\"2026-01-01T00:05:00Z\",\"monotonicMs\":10000,\"rssi\":-66,"
+         "\"frameEvidence\":{\"digestAlg\":\"SHA-256\","
+         "\"digest\":\"16526b6d5291ed95a75b282a6b16f93d33815c42ad03b6be1544cda8745cfdb3\","
+         "\"authenticated\":true,\"sensorFrameCounter\":255,\"sensorExtendedCounter\":0},"
+         "\"source\":\"SYNTHETIC_OBSERVATION\"}"},
+    };
+
+    FakeFlash flash(128 * 1024, 4096);
+    {
+        Outbox box(flash, test_config(4));
+        assert(box.open() == OutboxStatus::Ok);
+        for (const auto &item : fixtures) {
+            const auto id = bytes_of(item.first);
+            const auto payload = bytes_of(item.second);
+            assert(payload.size() > 512);
+            assert(payload.size() <= Outbox::kMaxPayloadLen);
+            assert(box.enqueue(id.data(), id.size(), payload.data(), payload.size()) ==
+                   OutboxStatus::Ok);
+        }
+    }
+
+    // Reopen, verify byte-for-byte readback, and ack every fixture.
+    Outbox recovered(flash, test_config(4));
+    assert(recovered.open() == OutboxStatus::Ok);
+    for (const auto &item : fixtures) {
+        const auto id = bytes_of(item.first);
+        ObservationView view{};
+        assert(recovered.get(id.data(), id.size(), &view) == OutboxStatus::Ok);
+        assert_view(view, item.first, item.second, DeliveryState::Pending);
+        assert(recovered.mark_broker_acked(id.data(), id.size()) == OutboxStatus::Ok);
+    }
+    assert(recovered.pending_count() == 0);
+
+    // Schema maximum-length compact JSON observation (825 bytes).
+    const std::string max_device(100, 'd');
+    const std::string max_gateway(100, 'g');
+    const std::string max_digest(64, 'a');
+    const std::string max_obs =
+        "{\"contractVersion\":\"observation-v1\",\"observationId\":"
+        "\"00000000-0000-4000-8000-000000000000\",\"deviceId\":\"" +
+        max_device + "\",\"gatewayId\":\"" + max_gateway +
+        "\",\"bootId\":\"00000000-0000-4000-8000-000000000000\","
+        "\"bootCounter\":18446744073709551615,\"sequence\":4294967295,"
+        "\"sensorType\":\"DOOR_CONTACT\",\"eventType\":\"LEFT_OPEN\","
+        "\"clockQuality\":\"SYNCED\",\"observedAt\":\"2026-12-31T23:59:59.999999+00:00\","
+        "\"monotonicMs\":18446744073709551615,\"rssi\":-127,"
+        "\"frameEvidence\":{\"digestAlg\":\"SHA-256\",\"digest\":\"" +
+        max_digest +
+        "\",\"authenticated\":false,\"sensorFrameCounter\":255,"
+        "\"sensorExtendedCounter\":16777215},\"source\":\"SYNTHETIC_OBSERVATION\"}";
+    assert(max_obs.size() == 825);
+    assert(max_obs.size() <= Outbox::kMaxPayloadLen);
+
+    const auto max_id = bytes_of("00000000-0000-4000-8000-000000000000");
+    assert(recovered.enqueue(max_id.data(), max_id.size(),
+                             reinterpret_cast<const uint8_t *>(max_obs.data()),
+                             max_obs.size()) == OutboxStatus::Ok);
+
+    // Exact kMaxPayloadLen fits; kMaxPayloadLen + 1 is rejected without altering existing records.
+    const auto exact_id = bytes_of("exact-max");
+    const std::vector<uint8_t> exact_payload(Outbox::kMaxPayloadLen, 'M');
+    assert(recovered.enqueue(exact_id.data(), exact_id.size(), exact_payload.data(),
+                             exact_payload.size()) == OutboxStatus::Ok);
+
+    const auto over_id = bytes_of("over-max");
+    const std::vector<uint8_t> over_payload(Outbox::kMaxPayloadLen + 1, 'X');
+    assert(recovered.enqueue(over_id.data(), over_id.size(), over_payload.data(),
+                             over_payload.size()) == OutboxStatus::InvalidArgument);
+
+    ObservationView view{};
+    assert(recovered.get(over_id.data(), over_id.size(), &view) == OutboxStatus::NotFound);
+    assert(recovered.get(max_id.data(), max_id.size(), &view) == OutboxStatus::Ok);
+    assert_view(view, "00000000-0000-4000-8000-000000000000", max_obs.c_str(),
+                DeliveryState::Pending);
+    assert(recovered.get(exact_id.data(), exact_id.size(), &view) == OutboxStatus::Ok);
+    assert(view.payload_len == exact_payload.size());
+    assert(std::memcmp(view.payload, exact_payload.data(), exact_payload.size()) == 0);
+    assert(recovered.pending_count() == 2);
+}
+
+void test_legacy_v1_slot_format_rejected() {
+    auto v1_crc32 = [](const uint8_t *data, size_t len) -> uint32_t {
+        uint32_t crc = 0xFFFFFFFFu;
+        for (size_t i = 0; i < len; ++i) {
+            crc ^= data[i];
+            for (int bit = 0; bit < 8; ++bit) {
+                const uint32_t mask = static_cast<uint32_t>(-(crc & 1u));
+                crc = (crc >> 1) ^ (0xEDB88320u & mask);
+            }
+        }
+        return ~crc;
+    };
+    auto put_u16 = [](uint8_t *p, uint16_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+    };
+    auto put_u32 = [](uint8_t *p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+        p[2] = static_cast<uint8_t>(v >> 16);
+        p[3] = static_cast<uint8_t>(v >> 24);
+    };
+
+    FakeFlash flash(128 * 1024, 4096);
+    // Write a valid v1 bank header (KBNK = 0x4B4E424B, generation = 1, commit = 0xC3).
+    uint8_t hdr[16]{};
+    put_u32(hdr, 0x4B4E424Bu);
+    put_u32(hdr + 4, 1);
+    put_u32(hdr + 8, v1_crc32(hdr + 4, 4));
+    hdr[12] = 0xC3;
+    assert(flash.write(0, hdr, sizeof(hdr)));
+
+    // Write a valid v1 observation record (OBX1 = 0x3158424F, 576-byte slot, commit = 0xC3).
+    constexpr size_t kLegacySlotSize = 576;
+    constexpr size_t kLegacyRecordHeader = 24;
+    std::vector<uint8_t> slot(kLegacySlotSize, 0xFF);
+    const std::string legacy_id = "legacy-obs-1";
+    const std::string legacy_payload = "old-v1-bytes";
+    put_u32(slot.data(), 0x3158424Fu);
+    put_u32(slot.data() + 8, 1);
+    put_u32(slot.data() + 12, 0);
+    slot[16] = static_cast<uint8_t>(DeliveryState::Pending);
+    slot[17] = static_cast<uint8_t>(legacy_id.size());
+    put_u16(slot.data() + 18, static_cast<uint16_t>(legacy_payload.size()));
+    std::memcpy(slot.data() + kLegacyRecordHeader, legacy_id.data(), legacy_id.size());
+    std::memcpy(slot.data() + kLegacyRecordHeader + Outbox::kMaxIdLen, legacy_payload.data(),
+                legacy_payload.size());
+    const size_t crc_len = kLegacyRecordHeader - 8 + Outbox::kMaxIdLen + legacy_payload.size();
+    put_u32(slot.data() + 4, v1_crc32(slot.data() + 8, crc_len));
+    slot[kLegacySlotSize - 1] = 0xC3;
+    assert(flash.write(16, slot.data(), slot.size()));
+
+    // Opening with v2 format must ignore the legacy v1 records and reformat cleanly.
+    Outbox box(flash, test_config(4));
+    assert(box.open() == OutboxStatus::Ok);
+    assert(box.pending_count() == 0);
+    assert(box.reformat_count() >= 1);
+    ObservationView view{};
+    assert(box.get(reinterpret_cast<const uint8_t *>(legacy_id.data()), legacy_id.size(), &view) ==
+           OutboxStatus::NotFound);
+
+    // New v2 records work normally after reformat.
+    const auto new_id = bytes_of("v2-obs-1");
+    const auto new_payload = bytes_of("fresh-v2-bytes");
+    assert(box.enqueue(new_id.data(), new_id.size(), new_payload.data(), new_payload.size()) ==
+           OutboxStatus::Ok);
+    Outbox reopened(flash, test_config(4));
+    assert(reopened.open() == OutboxStatus::Ok);
+    assert(reopened.get(new_id.data(), new_id.size(), &view) == OutboxStatus::Ok);
+    assert_view(view, "v2-obs-1", "fresh-v2-bytes", DeliveryState::Pending);
+}
+
+void test_all_fixtures_from_file(const char *path) {
+    std::ifstream in(path);
+    assert(in.is_open());
+    std::vector<std::pair<std::string, std::string>> rows;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty())
+            continue;
+        const size_t tab = line.find('\t');
+        assert(tab != std::string::npos);
+        rows.emplace_back(line.substr(0, tab), line.substr(tab + 1));
+    }
+    assert(!rows.empty());
+
+    // Process each fixture observation individually: enqueue, reopen, verify
+    // byte-for-byte readback, and ack.
+    for (const auto &row : rows) {
+        FakeFlash flash(128 * 1024, 4096);
+        assert(row.second.size() <= Outbox::kMaxPayloadLen);
+        {
+            Outbox box(flash, test_config(4));
+            assert(box.open() == OutboxStatus::Ok);
+            assert(box.enqueue(reinterpret_cast<const uint8_t *>(row.first.data()),
+                               row.first.size(),
+                               reinterpret_cast<const uint8_t *>(row.second.data()),
+                               row.second.size()) == OutboxStatus::Ok);
+        }
+        Outbox recovered(flash, test_config(4));
+        assert(recovered.open() == OutboxStatus::Ok);
+        ObservationView view{};
+        assert(recovered.get(reinterpret_cast<const uint8_t *>(row.first.data()), row.first.size(),
+                             &view) == OutboxStatus::Ok);
+        assert_view(view, row.first.c_str(), row.second.c_str(), DeliveryState::Pending);
+        assert(recovered.mark_broker_acked(reinterpret_cast<const uint8_t *>(row.first.data()),
+                                           row.first.size()) == OutboxStatus::Ok);
+        assert(recovered.pending_count() == 0);
+    }
+}
+
+void write_v2_slot_for_test(FakeFlash &flash, size_t offset, uint64_t seq, DeliveryState state,
+                            const char *id, const char *payload) {
+    auto crc32_fn = [](const uint8_t *data, size_t len) -> uint32_t {
+        uint32_t crc = 0xFFFFFFFFu;
+        for (size_t i = 0; i < len; ++i) {
+            crc ^= data[i];
+            for (int bit = 0; bit < 8; ++bit) {
+                const uint32_t mask = static_cast<uint32_t>(-(crc & 1u));
+                crc = (crc >> 1) ^ (0xEDB88320u & mask);
+            }
+        }
+        return ~crc;
+    };
+    auto put_u16 = [](uint8_t *p, uint16_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+    };
+    auto put_u32 = [](uint8_t *p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+        p[2] = static_cast<uint8_t>(v >> 16);
+        p[3] = static_cast<uint8_t>(v >> 24);
+    };
+    constexpr size_t kHdr = 24;
+    std::vector<uint8_t> slot(Outbox::kSlotSize, 0xFF);
+    const size_t id_len = std::strlen(id);
+    const size_t payload_len = std::strlen(payload);
+    put_u32(slot.data(), 0x3258424Fu);
+    put_u32(slot.data() + 8, static_cast<uint32_t>(seq));
+    put_u32(slot.data() + 12, static_cast<uint32_t>(seq >> 32));
+    slot[16] = static_cast<uint8_t>(state);
+    slot[17] = static_cast<uint8_t>(id_len);
+    put_u16(slot.data() + 18, static_cast<uint16_t>(payload_len));
+    std::memcpy(slot.data() + kHdr, id, id_len);
+    std::memcpy(slot.data() + kHdr + Outbox::kMaxIdLen, payload, payload_len);
+    const size_t crc_len = kHdr - 8 + Outbox::kMaxIdLen + payload_len;
+    put_u32(slot.data() + 4, crc32_fn(slot.data() + 8, crc_len));
+    slot[Outbox::kSlotSize - 1] = 0xC3;
+    assert(flash.write(offset, slot.data(), slot.size()));
+}
+
+void test_salvage_power_loss_preserves_pending() {
+    FakeFlash base(64 * 1024, 4096);
+    const std::vector<std::pair<std::string, std::string>> records = {
+        {"pl-1", std::string(400, 'A')},
+        {"pl-2", std::string(600, 'B')},
+        {"pl-3", std::string(700, 'C')},
+    };
+    {
+        Outbox box(base, test_config(4));
+        assert(box.open() == OutboxStatus::Ok);
+        for (const auto &r : records) {
+            assert(box.enqueue(reinterpret_cast<const uint8_t *>(r.first.data()), r.first.size(),
+                               reinterpret_cast<const uint8_t *>(r.second.data()),
+                               r.second.size()) == OutboxStatus::Ok);
+        }
+    }
+    damage_headers(base);
+
+    // Fail at every write point during salvage; reopening must preserve all Pending records.
+    for (int cut = 0; cut <= 16; ++cut) {
+        FakeFlash flash(64 * 1024, 4096);
+        flash.restore_bytes(base.bytes());
+        Outbox interrupted(flash, test_config(4));
+        flash.fail_writes_after(cut);
+        (void)interrupted.open();
+        flash.clear_faults();
+
+        Outbox recovered(flash, test_config(4));
+        assert(recovered.open() == OutboxStatus::Ok);
+        assert(recovered.pending_count() == records.size());
+        for (const auto &r : records) {
+            ObservationView view{};
+            assert(recovered.get(reinterpret_cast<const uint8_t *>(r.first.data()), r.first.size(),
+                                 &view) == OutboxStatus::Ok);
+            assert_view(view, r.first.c_str(), r.second.c_str(), DeliveryState::Pending);
+        }
+    }
+}
+
+void test_split_bank_salvage_and_power_loss() {
+    const size_t kSize = 64 * 1024;
+    const size_t kBank = kSize / 2;
+    FakeFlash base(kSize, 4096);
+    // Bank 0 holds only "bank0-a"; bank 1 holds only "bank1-b". Both headers are damaged.
+    write_v2_slot_for_test(base, 16, 1, DeliveryState::Pending, "bank0-a", "payload-from-bank-0");
+    write_v2_slot_for_test(base, kBank + 16, 2, DeliveryState::Pending, "bank1-b",
+                           "payload-from-bank-1");
+
+    for (int cut = 0; cut <= 20; ++cut) {
+        FakeFlash flash(kSize, 4096);
+        flash.restore_bytes(base.bytes());
+        Outbox interrupted(flash, test_config(4));
+        flash.fail_writes_after(cut);
+        (void)interrupted.open();
+        flash.clear_faults();
+
+        Outbox recovered(flash, test_config(4));
+        assert(recovered.open() == OutboxStatus::Ok);
+        assert(recovered.pending_count() == 2);
+        ObservationView view{};
+        assert(recovered.get(reinterpret_cast<const uint8_t *>("bank0-a"), 7, &view) ==
+               OutboxStatus::Ok);
+        assert_view(view, "bank0-a", "payload-from-bank-0", DeliveryState::Pending);
+        assert(recovered.get(reinterpret_cast<const uint8_t *>("bank1-b"), 7, &view) ==
+               OutboxStatus::Ok);
+        assert_view(view, "bank1-b", "payload-from-bank-1", DeliveryState::Pending);
+    }
+}
+
 void test_view_lifetime_documented_by_copy() {
     FakeFlash flash;
     Outbox box(flash, test_config());
@@ -516,7 +837,7 @@ void test_view_lifetime_documented_by_copy() {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     test_persist_before_send_and_replay();
     test_reboot_persistence();
     test_torn_write_recovery();
@@ -534,5 +855,11 @@ int main() {
     test_salvage_honors_retired_records();
     test_salvage_many_ids_after_header_damage();
     test_cross_bank_salvage_matches_live_state();
+    test_observation_v1_fixtures_and_limits();
+    test_legacy_v1_slot_format_rejected();
+    test_salvage_power_loss_preserves_pending();
+    test_split_bank_salvage_and_power_loss();
+    if (argc > 1)
+        test_all_fixtures_from_file(argv[1]);
     return 0;
 }
