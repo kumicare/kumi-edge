@@ -89,14 +89,16 @@ Rules:
 5. Write the lines to the UART that is read, not with `printf()`. On the ESP32-S3
    the secondary console copies `printf()` to the USB-Serial-JTAG port, where the
    command would see the announcement but nobody would read the request.
-6. After `profile=ok`, wait until the line has left the UART, then restart. After
-   any other result call `reset()` on the parser and keep announcing.
+6. After `profile=ok` or `profile=store_failed`, wait until the line has left the
+   UART, then restart. After `store_failed` the store may already name the new
+   profile, so only a restart shows which one is active. After any other result
+   call `reset()` on the parser and keep announcing.
 7. Never print received bytes. Write `crc` only in the result line: it depends on
    the secrets.
 
 The command waits 20 s for the announcement and 15 s for the result. It sends the
-request once and does not repeat it. A board that already has settings must offer a
-way into this state, which #11 has to define.
+request once and does not repeat it. `firmware/edge_receiver` accepts settings at any
+time, also on a board that already has some.
 
 `tests/provision/board_app.cpp` implements this loop on the host.
 

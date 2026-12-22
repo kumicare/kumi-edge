@@ -40,15 +40,13 @@ Strings in `BrokerConfig` are borrowed and must outlive both objects.
 
 ## Broker ACL
 
-Allow each board to write only its own gateway topic. With Mosquitto and a client
-ID equal to the gateway ID, for example:
+Each board has its own broker account, which may write only its own exact topic.
+`deploy/mosquitto/acl` holds these rules, and `deploy/mosquitto/README.md` explains how
+to add an account. The home, gateway and device ID in the board settings must match the
+rule, or the broker refuses the message.
 
-```text
-pattern write care/observation/v1/home/HOME_ID/gateway/%c/device/+
-```
-
-Client IDs must be unique across boards. A duplicate shows up as
-`session_taken_over`. `deploy/mosquitto/acl` does not grant this topic yet.
+The broker uses the account name as client ID. Two boards with the same account push
+each other out, which shows up as `session_taken_over`.
 
 ## esp-mqtt
 

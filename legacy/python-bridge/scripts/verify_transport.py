@@ -1,6 +1,8 @@
 """Real VPS acceptance with synthetic events and a local TCP fault proxy.
 Never interrupts the VPS broker, LINE or other clients. Paho's test-only socket
 factory is routed through the proxy; its original TLS hostname is unchanged.
+
+Historical: it uses the retired door-sensor account, which has no rights on the broker any more.
 """
 import asyncio
 from datetime import datetime, timezone

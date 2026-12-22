@@ -19,12 +19,16 @@ The firmware on the board is stopped during the steps. Unplug the board and plug
 
 ## Before you start
 
+Use `firmware/edge_receiver`. It is the app for the boards: it stores door events and accepts settings. The
+other one, `firmware/ble_probe`, only tests Bluetooth reception and does not store anything. Do not flash it
+unless the maintainer asks for it.
+
 Run everything from the repository folder. Connect **one** board at a time, with a USB cable that carries data.
 
 1. Build the firmware. This also installs esptool. Use `esp32s3` instead of `esp32` for the S3 board.
 
    ```sh
-   pio run -d firmware/ble_probe -e esp32
+   pio run -d firmware/edge_receiver -e esp32
    ```
 
 2. Find the port. Run this once without the board and once with it. The new line is the port.
@@ -51,18 +55,19 @@ python3 tools/flash/board.py backup --port PORT
 python3 tools/flash/board.py verify --backup BACKUP --port PORT
 
 # 4. See what would be written. This must end with SAFE
-python3 tools/flash/board.py compare --build firmware/ble_probe/.pio/build/esp32 --backup BACKUP
+python3 tools/flash/board.py compare --build firmware/edge_receiver/.pio/build/esp32 --backup BACKUP
 
 # 5. Write. You must type FLASH and the chip name
-python3 tools/flash/board.py flash --build firmware/ble_probe/.pio/build/esp32 --backup BACKUP --port PORT
+python3 tools/flash/board.py flash --build firmware/edge_receiver/.pio/build/esp32 --backup BACKUP --port PORT
 ```
 
 Then repeat all steps with the other board and `esp32s3`. Do both backups before the first flash.
 Write down the name of the first backup of each board and never delete it.
 
 The tool checks the layout, not what the firmware does. It cannot see if a build connects to a network.
-Flash only a build that has no production MQTT or LINE settings. After it starts, the new firmware can
-change its own saved settings.
+`edge_receiver` contains no broker address and stays off the network until a person sends it settings with
+`lab_network` ([settings installer](../provision/README.md)). If the board already holds such settings, it uses
+them at once. After it starts, the new firmware can change its own saved settings.
 
 ### Unsent door records
 
