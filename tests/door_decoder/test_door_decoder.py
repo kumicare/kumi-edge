@@ -1,4 +1,5 @@
 """Host synthetic tests for the MCCGQ02HL decoder, cross-checked with decrypt_xiaomi.py."""
+import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -8,8 +9,23 @@ import unittest
 from Crypto.Cipher import AES
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "legacy" / "python-bridge"))
-from decrypt_xiaomi import decrypt_mibeacon, parse_event  # noqa: E402
+_SYS_PATH_BEFORE_REFERENCE = list(sys.path)
+
+
+def _load_reference():
+    # Load by file path under a dedicated name so legacy/python-bridge never
+    # enters sys.path and cannot shadow packages such as tests/outbox.
+    path = ROOT / "legacy" / "python-bridge" / "decrypt_xiaomi.py"
+    spec = importlib.util.spec_from_file_location("kumi_mibeacon_reference", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_REFERENCE = _load_reference()
+_SYS_PATH_AFTER_REFERENCE = list(sys.path)
+decrypt_mibeacon = _REFERENCE.decrypt_mibeacon
+parse_event = _REFERENCE.parse_event
 
 # Synthetic test key and MAC. Never used by a device and not a household secret.
 KEY = bytes(range(16))
@@ -85,6 +101,10 @@ class DoorDecoderHostTests(unittest.TestCase):
         else:
             self.assertTrue(got.startswith("REJECT "), got)
         return got
+
+    def test_reference_import_leaves_sys_path_unchanged(self):
+        self.assertEqual(_SYS_PATH_AFTER_REFERENCE, _SYS_PATH_BEFORE_REFERENCE)
+        self.assertNotIn(str(ROOT / "legacy" / "python-bridge"), sys.path)
 
     def test_positive_open_closed_left_open(self):
         for state, name in ((0, "OPEN"), (1, "CLOSED"), (2, "LEFT_OPEN")):
