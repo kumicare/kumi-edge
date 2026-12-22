@@ -1,0 +1,27 @@
+name: Phase 0 project sync
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: phase-zero-dashboard
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'kumicare/kumi-edge' && github.ref == 'refs/heads/main'
+    environment: phase-zero-project
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Reconcile dashboard
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_SYNC_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Configure phase-zero-project per docs/PROJECTS.md"; exit 1; }
+          python3 -I scripts/project_sync.py

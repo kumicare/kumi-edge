@@ -1,0 +1,7 @@
+# Phase 0 dashboard
+
+Open the [board](https://github.com/orgs/kumicare/projects/1/views/1) or [agent table](https://github.com/orgs/kumicare/projects/1/views/2). One row represents a milestone 1 issue, excluding workflow-test. The PR comes from the same repository's agent/<issue> branch. Agent labels supply roles. Review readiness uses the head commit status and GitHub merge state. Always verify required checks on GitHub before human merge. A blocked merge may reflect pending checks, CI failures or branch rules.
+
+The sync adds missing rows and updates Status, 開發 Agent, 審查 Agent and 進度摘要. It never deletes, archives or edits issues. Remove obsolete rows manually when moving work out of scope. It stops on oversized queries (100 issues, 100 project items, 50 open PRs). Keep this project private and preserve the field names and options.
+
+Run `python3 -I scripts/project_sync.py` from a trusted checkout with an authorized gh account. To enable scheduled sync after merge, configure the phase-zero-project Actions environment to allow only the main branch. Set its PROJECT_SYNC_TOKEN environment secret to a dedicated expiring fine-grained token owned by kumicare with organization Projects read/write and only kumi-edge metadata, issues, pull requests and commit statuses read access. Never store a personal CLI session or use a repository-wide secret. Verify by dispatching Phase 0 project sync on main. Scheduled every 15 minutes, subject to GitHub scheduling delays.
