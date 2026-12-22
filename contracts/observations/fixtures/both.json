@@ -55,6 +55,10 @@
       "source": "SYNTHETIC_OBSERVATION"
     }
   ],
+  "receivedAt": [
+    "2026-01-01T00:00:02Z",
+    "2026-01-01T00:00:02Z"
+  ],
   "expect": {
     "status": "OK",
     "logicalTransitionCount": 1,
@@ -73,5 +77,27 @@
         "gateway-b"
       ]
     }
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "SAME_FRAME"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "OPEN",
+        "counters": [
+          10
+        ]
+      }
+    ],
+    "currentState": "OPEN"
   }
 }

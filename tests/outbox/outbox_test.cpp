@@ -1,9 +1,12 @@
 #include "fake_flash.hpp"
 #include "outbox.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -593,7 +596,7 @@ void test_observation_v1_fixtures_and_limits() {
     assert(recovered.pending_count() == 2);
 }
 
-void test_legacy_v1_slot_format_rejected() {
+void test_legacy_v1_data_is_kept() {
     auto v1_crc32 = [](const uint8_t *data, size_t len) -> uint32_t {
         uint32_t crc = 0xFFFFFFFFu;
         for (size_t i = 0; i < len; ++i) {
@@ -645,24 +648,12 @@ void test_legacy_v1_slot_format_rejected() {
     slot[kLegacySlotSize - 1] = 0xC3;
     assert(flash.write(16, slot.data(), slot.size()));
 
-    // Opening with v2 format must ignore the legacy v1 records and reformat cleanly.
+    // v1 records are not readable here, but they may be undelivered. Keep them.
+    const std::vector<uint8_t> before = flash.bytes();
     Outbox box(flash, test_config(4));
-    assert(box.open() == OutboxStatus::Ok);
-    assert(box.pending_count() == 0);
-    assert(box.reformat_count() >= 1);
-    ObservationView view{};
-    assert(box.get(reinterpret_cast<const uint8_t *>(legacy_id.data()), legacy_id.size(), &view) ==
-           OutboxStatus::NotFound);
-
-    // New v2 records work normally after reformat.
-    const auto new_id = bytes_of("v2-obs-1");
-    const auto new_payload = bytes_of("fresh-v2-bytes");
-    assert(box.enqueue(new_id.data(), new_id.size(), new_payload.data(), new_payload.size()) ==
-           OutboxStatus::Ok);
-    Outbox reopened(flash, test_config(4));
-    assert(reopened.open() == OutboxStatus::Ok);
-    assert(reopened.get(new_id.data(), new_id.size(), &view) == OutboxStatus::Ok);
-    assert_view(view, "v2-obs-1", "fresh-v2-bytes", DeliveryState::Pending);
+    assert(box.open() == OutboxStatus::Corrupt);
+    assert(!box.opened() && box.pending_count() == 0);
+    assert(flash.bytes() == before && flash.erase_ops() == 0);
 }
 
 void test_all_fixtures_from_file(const char *path) {
@@ -835,6 +826,479 @@ void test_view_lifetime_documented_by_copy() {
     assert(std::memcmp(again.payload, copied_payload.data(), copied_payload.size()) == 0);
 }
 
+// FakeFlash with one fault at a chosen operation. Reads and changes (writes and erases)
+// are counted separately.
+class FaultyFlash : public kumi::Storage {
+  public:
+    explicit FaultyFlash(size_t size = 64 * 1024) : chip(size, 4096) {}
+
+    FakeFlash chip;
+    int fail_read = -1;      // this read fails
+    int fail_change = -1;    // this write or erase fails
+    size_t torn = 0;         // bytes of the failed operation that still take effect
+    bool power_loss = false; // after the failed change nothing works until power_on()
+
+    int reads = 0;
+    int changes = 0;
+    int changes_after_failed_read = 0;
+    bool hit = false;
+
+    void power_on() {
+        fail_read = fail_change = -1;
+        reads = changes = changes_after_failed_read = 0;
+        hit = false;
+    }
+    // A failed read must stop all changes until the next call of the outbox.
+    void next_call() { read_failed_ = false; }
+
+    size_t size() const override { return chip.size(); }
+    size_t sector_size() const override { return chip.sector_size(); }
+    bool read(size_t offset, uint8_t *dst, size_t len) override {
+        if (off())
+            return false;
+        if (reads++ == fail_read) {
+            hit = read_failed_ = true;
+            return false;
+        }
+        return chip.read(offset, dst, len);
+    }
+    bool write(size_t offset, const uint8_t *src, size_t len) override {
+        if (off())
+            return false;
+        note_change();
+        if (changes++ != fail_change)
+            return chip.write(offset, src, len);
+        hit = true;
+        (void)chip.write(offset, src, torn < len ? torn : len);
+        return false;
+    }
+    bool erase_sector(size_t sector) override {
+        if (off())
+            return false;
+        note_change();
+        if (changes++ != fail_change)
+            return chip.erase_sector(sector);
+        hit = true;
+        if (torn) { // an interrupted erase clears only a part of the sector
+            std::vector<uint8_t> bytes = chip.bytes();
+            std::fill_n(bytes.begin() + static_cast<long>(sector * 4096), torn, 0xFF);
+            chip.restore_bytes(bytes);
+        }
+        return false;
+    }
+
+  private:
+    bool off() const { return power_loss && hit; }
+    void note_change() { changes_after_failed_read += read_failed_ ? 1 : 0; }
+    bool read_failed_ = false;
+};
+
+OutboxStatus put(Outbox &box, const std::string &id, const std::string &payload) {
+    return box.enqueue(reinterpret_cast<const uint8_t *>(id.data()), id.size(),
+                       reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
+}
+OutboxStatus ack(Outbox &box, const std::string &id) {
+    return box.mark_broker_acked(reinterpret_cast<const uint8_t *>(id.data()), id.size());
+}
+void assert_stored(Outbox &box, const std::string &id, const std::string &payload,
+                   DeliveryState state) {
+    ObservationView view{};
+    assert(box.get(reinterpret_cast<const uint8_t *>(id.data()), id.size(), &view) ==
+           OutboxStatus::Ok);
+    assert_view(view, id.c_str(), payload.c_str(), state);
+}
+std::string payload_of(const std::string &id) { return id + std::string(300, 'p') + id; }
+
+// Every read and every change of open() fails once, on partitions in all states that open()
+// accepts.
+void test_every_fault_in_open() {
+    std::vector<std::vector<uint8_t>> partitions;
+    std::vector<std::vector<std::string>> expected;
+    const auto add = [&](const FakeFlash &flash, const std::vector<std::string> &ids) {
+        partitions.push_back(flash.bytes());
+        expected.push_back(ids);
+    };
+    FakeFlash flash(64 * 1024, 4096);
+    add(flash, {});
+    {
+        FakeFlash torn(64 * 1024, 4096); // power was lost in the first header
+        torn.tear_next_write_after(7);
+        Outbox box(torn, test_config());
+        assert(box.open() == OutboxStatus::StorageError);
+        add(torn, {});
+    }
+    Outbox box(flash, test_config(4));
+    assert(box.open() == OutboxStatus::Ok);
+    assert(put(box, "first", payload_of("first")) == OutboxStatus::Ok);
+    add(flash, {"first"}); // one bank
+    FakeFlash damaged(64 * 1024, 4096);
+    damaged.restore_bytes(flash.bytes());
+    damage_headers(damaged);
+    add(damaged, {"first"});
+    // Until bank 0 is in use again, next to an older copy in bank 1.
+    for (int i = 0; flash.erase_ops() < 16; ++i) {
+        const std::string id = "old" + std::to_string(i);
+        assert(put(box, id, payload_of(id)) == OutboxStatus::Ok);
+        assert(ack(box, id) == OutboxStatus::Ok);
+    }
+    assert(put(box, "newest", payload_of("newest")) == OutboxStatus::Ok);
+    add(flash, {"first", "newest"});
+    damaged.restore_bytes(flash.bytes());
+    damage_headers(damaged);
+    add(damaged, {"first", "newest"});
+
+    FakeFlash split(64 * 1024, 4096); // each bank has a record that the other bank lacks
+    write_v2_slot_for_test(split, 16, 1, DeliveryState::Pending, "in-0",
+                           payload_of("in-0").c_str());
+    write_v2_slot_for_test(split, 32 * 1024 + 16, 2, DeliveryState::Pending, "in-1",
+                           payload_of("in-1").c_str());
+    add(split, {"in-0", "in-1"});
+    FakeFlash twice(64 * 1024, 4096); // both banks have the same record
+    for (const size_t bank : {0, 32 * 1024})
+        write_v2_slot_for_test(twice, bank + 16, 1, DeliveryState::Pending, "same",
+                               payload_of("same").c_str());
+    add(twice, {"same"});
+
+    for (size_t n = 0; n < partitions.size(); ++n) {
+        for (int at = 0;; ++at) {
+            FaultyFlash faulty;
+            faulty.chip.restore_bytes(partitions[n]);
+            faulty.fail_read = at;
+            Outbox interrupted(faulty, test_config(4));
+            const OutboxStatus status = interrupted.open();
+            if (!faulty.hit) {
+                assert(status == OutboxStatus::Ok && at > 1);
+                break;
+            }
+            assert(status == OutboxStatus::StorageError);
+            assert(!interrupted.opened());
+            assert(faulty.changes_after_failed_read == 0);
+            if (faulty.changes == 0)
+                assert(faulty.chip.bytes() == partitions[n]);
+
+            faulty.power_on();
+            faulty.next_call();
+            assert(interrupted.open() == OutboxStatus::Ok); // the same object can try again
+            assert(interrupted.pending_count() == expected[n].size());
+            for (const std::string &id : expected[n])
+                assert_stored(interrupted, id, payload_of(id), DeliveryState::Pending);
+        }
+        // Power loss at every change of open(): a new start recovers the same records.
+        for (const size_t torn : {0u, 1u, 9u, 500u, 4096u}) {
+            for (int at = 0;; ++at) {
+                FaultyFlash faulty;
+                faulty.chip.restore_bytes(partitions[n]);
+                faulty.fail_change = at;
+                faulty.torn = torn;
+                faulty.power_loss = true;
+                Outbox interrupted(faulty, test_config(4));
+                const OutboxStatus status = interrupted.open();
+                if (!faulty.hit) {
+                    assert(status == OutboxStatus::Ok);
+                    break;
+                }
+                assert(status == OutboxStatus::StorageError);
+                faulty.power_on();
+                Outbox recovered(faulty, test_config(4));
+                assert(recovered.open() == OutboxStatus::Ok);
+                assert(recovered.pending_count() == expected[n].size());
+                for (const std::string &id : expected[n])
+                    assert_stored(recovered, id, payload_of(id), DeliveryState::Pending);
+            }
+        }
+    }
+}
+
+void test_unreadable_partition_is_not_formatted() {
+    FakeFlash good(64 * 1024, 4096);
+    {
+        Outbox box(good, test_config());
+        assert(box.open() == OutboxStatus::Ok);
+        assert(put(box, "kept", "payload") == OutboxStatus::Ok);
+    }
+    struct Unreadable : FaultyFlash {
+        bool read(size_t, uint8_t *, size_t) override { return false; }
+    } flash;
+    flash.chip.restore_bytes(good.bytes());
+    Outbox box(flash, test_config());
+    assert(box.open() == OutboxStatus::StorageError);
+    assert(flash.changes == 0 && flash.chip.bytes() == good.bytes());
+}
+
+void test_foreign_data_is_not_formatted() {
+    for (const size_t offset :
+         {size_t{0}, size_t{16}, size_t{2000}, size_t{32768}, size_t{64 * 1024 - 1}}) {
+        FakeFlash flash(64 * 1024, 4096);
+        const uint8_t foreign = 0x00;
+        assert(flash.write(offset, &foreign, 1));
+        const std::vector<uint8_t> before = flash.bytes();
+        Outbox box(flash, test_config());
+        assert(box.open() == OutboxStatus::Corrupt);
+        assert(!box.opened() && flash.bytes() == before && flash.erase_ops() == 0);
+        assert(put(box, "x", "y") == OutboxStatus::InvalidArgument);
+    }
+}
+
+void test_partly_written_slot_is_not_reused() {
+    for (const size_t torn : {0u, 1u, 23u, 60u, 200u, 1022u, 1023u}) {
+        for (const int part : {0, 1}) { // the record, or its commit mark
+            for (const bool acking : {false, true}) {
+                FaultyFlash flash;
+                Outbox box(flash, test_config(4));
+                assert(box.open() == OutboxStatus::Ok);
+                assert(put(box, "a", payload_of("a")) == OutboxStatus::Ok);
+                flash.fail_change = flash.changes + part;
+                flash.torn = torn;
+                assert((acking ? ack(box, "a") : put(box, "lost", std::string(900, 'x'))) ==
+                       OutboxStatus::StorageError);
+                assert(flash.hit);
+                // The same object goes on, without a new open().
+                assert(put(box, "b", payload_of("b")) == OutboxStatus::Ok);
+                assert(ack(box, "a") == OutboxStatus::Ok);
+                assert(put(box, "c", payload_of("c")) == OutboxStatus::Ok);
+                for (int boot = 0; boot < 2; ++boot) {
+                    Outbox reopened(flash, test_config(4));
+                    Outbox &now = boot == 0 ? box : reopened;
+                    if (boot == 1)
+                        assert(now.open() == OutboxStatus::Ok);
+                    assert_stored(now, "a", payload_of("a"), DeliveryState::BrokerAcked);
+                    assert_stored(now, "b", payload_of("b"), DeliveryState::Pending);
+                    assert_stored(now, "c", payload_of("c"), DeliveryState::Pending);
+                }
+            }
+        }
+    }
+}
+
+// A run with overflows and compactions. Any operation may fail; what was reported as
+// stored must survive with the same bytes, and a pending record must never disappear.
+// Returns the number of reads in the run itself, without the final comparison.
+int busy_run(FaultyFlash &flash, int steps) {
+    const Outbox::Config config = test_config(4);
+    std::map<std::string, DeliveryState> model; // what the caller knows to be stored
+    std::vector<std::string> open_ids;
+    auto box = std::make_unique<Outbox>(flash, config);
+    const auto recover = [&] {
+        for (int i = 0; i < 3; ++i) {
+            if (flash.hit && flash.power_loss) {
+                flash.power_on();
+                box = std::make_unique<Outbox>(flash, config);
+            }
+            flash.next_call();
+            if (!box->opened())
+                (void)box->open();
+        }
+        assert(box->opened());
+    };
+    const auto check = [&](Outbox &now) {
+        for (const auto &item : model) {
+            ObservationView view{};
+            const auto *id = reinterpret_cast<const uint8_t *>(item.first.data());
+            const OutboxStatus status = now.get(id, item.first.size(), &view);
+            if (item.second == DeliveryState::BrokerAcked && status == OutboxStatus::NotFound)
+                continue; // retired
+            assert(status == OutboxStatus::Ok);
+            assert(view.payload_len == payload_of(item.first).size());
+            assert(std::memcmp(view.payload, payload_of(item.first).data(), view.payload_len) == 0);
+            // An acknowledgement that reported an error may have reached the flash.
+            assert(view.state == item.second || view.state == DeliveryState::BrokerAcked);
+        }
+    };
+    recover();
+    for (int step = 0; step < steps; ++step) {
+        const std::string id = "r" + std::to_string(step);
+        flash.next_call();
+        const OutboxStatus stored = put(*box, id, payload_of(id));
+        assert(flash.hit || stored == OutboxStatus::Ok || stored == OutboxStatus::Overflow);
+        if (stored == OutboxStatus::Ok) {
+            model[id] = DeliveryState::Pending;
+            open_ids.push_back(id);
+        }
+        recover();
+        if (step % 7 < 4)
+            continue; // fills up and overflows
+        for (int i = 0; i < 2 && !open_ids.empty(); ++i) {
+            flash.next_call();
+            const OutboxStatus acked = ack(*box, open_ids.front());
+            recover();
+            if (acked == OutboxStatus::Ok) {
+                model[open_ids.front()] = DeliveryState::BrokerAcked;
+                open_ids.erase(open_ids.begin());
+            } else {
+                assert(acked != OutboxStatus::NotFound);
+            }
+        }
+    }
+    assert(flash.changes_after_failed_read == 0);
+    const int reads = flash.reads;
+    flash.fail_read = flash.fail_change = -1;
+    if (box->opened())
+        check(*box);
+    Outbox reopened(flash, config);
+    assert(reopened.open() == OutboxStatus::Ok);
+    check(reopened);
+    return reads;
+}
+
+void test_any_failed_operation() {
+    constexpr int kSteps = 36;
+    constexpr size_t kSize = 40 * 1024; // small banks, frequent compaction
+    FaultyFlash clean(kSize);
+    const int reads = busy_run(clean, kSteps);
+    assert(clean.chip.erase_ops() > 10); // both banks were erased
+    for (int at = 0; at < clean.changes; ++at) {
+        for (const size_t torn : {0u, 1u, 500u, 4096u}) {
+            for (const bool power_loss : {false, true}) {
+                FaultyFlash flash(kSize);
+                flash.fail_change = at;
+                flash.torn = torn;
+                flash.power_loss = power_loss;
+                busy_run(flash, kSteps);
+            }
+        }
+    }
+    // The first format reads a blank partition in small pieces. Try only some of these.
+    for (int at = 0; at < reads; at += at < 900 ? 97 : 1) {
+        FaultyFlash flash(kSize);
+        flash.fail_read = at;
+        busy_run(flash, kSteps);
+        assert(flash.hit);
+    }
+}
+
+// Compaction fails because the flash cannot be read any more.
+void test_failed_compaction_keeps_the_index() {
+    struct ReadsStop : FaultyFlash {
+        bool broken = false;
+        bool read(size_t offset, uint8_t *dst, size_t len) override {
+            return !(broken && changes > 0) && FaultyFlash::read(offset, dst, len);
+        }
+    } flash;
+    Outbox box(flash, test_config(4));
+    assert(box.open() == OutboxStatus::Ok);
+    assert(put(box, "kept", payload_of("kept")) == OutboxStatus::Ok);
+    OutboxStatus status = OutboxStatus::Ok;
+    for (int i = 0; status == OutboxStatus::Ok; ++i) {
+        assert(i < 200);
+        flash.changes = 0;
+        flash.broken = true; // from the first change of a call on
+        const std::string id = "x" + std::to_string(i);
+        status = put(box, id, "p");
+        flash.broken = false;
+        if (status == OutboxStatus::Ok) {
+            assert(ack(box, id) == OutboxStatus::Ok);
+            // One more record now and then, so that a compaction also happens in put().
+            if (i % 3 == 0)
+                assert(box.mark_backend_committed(reinterpret_cast<const uint8_t *>(id.data()),
+                                                  id.size()) == OutboxStatus::Ok);
+        }
+    }
+    assert(status == OutboxStatus::StorageError || status == OutboxStatus::Corrupt);
+    // The index must stay complete: the next compaction would lose what it does not know.
+    assert(box.opened());
+    assert_stored(box, "kept", payload_of("kept"), DeliveryState::Pending);
+    assert(put(box, "y", "p") == OutboxStatus::Ok);
+    Outbox reopened(flash, test_config(4));
+    assert(reopened.open() == OutboxStatus::Ok);
+    assert_stored(reopened, "kept", payload_of("kept"), DeliveryState::Pending);
+}
+
+// The header of the new bank is written, but the driver reports an error.
+void test_header_write_with_false_error() {
+    struct HeaderFails : FaultyFlash {
+        bool armed = false;
+        bool unreadable = false;
+        bool failed = false;
+        bool read(size_t offset, uint8_t *dst, size_t len) override {
+            return !(failed && unreadable) && FaultyFlash::read(offset, dst, len);
+        }
+        bool write(size_t offset, const uint8_t *src, size_t len) override {
+            const bool ok = FaultyFlash::write(offset, src, len);
+            if (!armed || len != 16)
+                return ok;
+            failed = true;
+            return false;
+        }
+    };
+    for (const bool unreadable : {false, true}) {
+        HeaderFails flash;
+        Outbox box(flash, test_config(4));
+        assert(box.open() == OutboxStatus::Ok);
+        assert(put(box, "kept", payload_of("kept")) == OutboxStatus::Ok);
+        flash.armed = true;
+        flash.unreadable = unreadable;
+        OutboxStatus status = OutboxStatus::Ok;
+        for (int i = 0; !flash.failed; ++i) {
+            assert(status == OutboxStatus::Ok && i < 200);
+            const std::string id = "x" + std::to_string(i);
+            status = put(box, id, "p");
+            if (!flash.failed)
+                status = ack(box, id);
+        }
+        flash.armed = flash.unreadable = false;
+        // The new bank is in use when its header can be read. Otherwise only open() can tell.
+        assert(status == (unreadable ? OutboxStatus::StorageError : OutboxStatus::Ok));
+        assert(box.opened() == !unreadable);
+        if (unreadable)
+            assert(box.open() == OutboxStatus::Ok);
+        assert_stored(box, "kept", payload_of("kept"), DeliveryState::Pending);
+        assert(put(box, "next", payload_of("next")) == OutboxStatus::Ok);
+        Outbox reopened(flash, test_config(4));
+        assert(reopened.open() == OutboxStatus::Ok);
+        assert_stored(reopened, "kept", payload_of("kept"), DeliveryState::Pending);
+        assert_stored(reopened, "next", payload_of("next"), DeliveryState::Pending);
+    }
+}
+
+// The commit mark is written, but the driver reports an error.
+void test_sequence_is_not_used_twice() {
+    FaultyFlash flash;
+    Outbox box(flash, test_config(4));
+    assert(box.open() == OutboxStatus::Ok);
+    flash.fail_change = flash.changes + 1;
+    flash.torn = 1;
+    assert(put(box, "a", "one") == OutboxStatus::StorageError);
+    assert(put(box, "b", "two") == OutboxStatus::Ok);
+    Outbox reopened(flash, test_config(4));
+    assert(reopened.open() == OutboxStatus::Ok);
+    assert(reopened.pending_count() == 2);
+    ObservationView view{};
+    assert(reopened.get(reinterpret_cast<const uint8_t *>("a"), 1, &view) == OutboxStatus::Ok);
+    const uint64_t first = view.sequence;
+    assert(reopened.get(reinterpret_cast<const uint8_t *>("b"), 1, &view) == OutboxStatus::Ok);
+    assert(view.sequence > first);
+}
+
+// The acknowledged copy keeps its payload when the overflow counter is saved next to it.
+void test_ack_after_overflow_keeps_payload() {
+    FakeFlash flash;
+    Outbox box(flash, test_config(2));
+    assert(box.open() == OutboxStatus::Ok);
+    assert(put(box, "a", payload_of("a")) == OutboxStatus::Ok);
+    assert(put(box, "b", payload_of("b")) == OutboxStatus::Ok);
+    assert(put(box, "c", payload_of("c")) == OutboxStatus::Overflow);
+    assert(ack(box, "a") == OutboxStatus::Ok);
+    assert_stored(box, "a", payload_of("a"), DeliveryState::BrokerAcked);
+}
+
+// The acknowledged copy keeps its payload when writing it needs a compaction.
+void test_ack_with_compaction_keeps_payload() {
+    FakeFlash flash;
+    Outbox box(flash, test_config(4));
+    assert(box.open() == OutboxStatus::Ok);
+    for (int i = 0; i < 60; ++i) {
+        const std::string first = "a" + std::to_string(i);
+        const std::string second = "b" + std::to_string(i);
+        assert(put(box, first, payload_of(first)) == OutboxStatus::Ok);
+        assert(put(box, second, payload_of(second)) == OutboxStatus::Ok);
+        assert(ack(box, first) == OutboxStatus::Ok);
+        assert_stored(box, first, payload_of(first), DeliveryState::BrokerAcked);
+        assert(ack(box, second) == OutboxStatus::Ok);
+        assert_stored(box, second, payload_of(second), DeliveryState::BrokerAcked);
+    }
+    assert(flash.erase_ops() > 16);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -856,9 +1320,19 @@ int main(int argc, char **argv) {
     test_salvage_many_ids_after_header_damage();
     test_cross_bank_salvage_matches_live_state();
     test_observation_v1_fixtures_and_limits();
-    test_legacy_v1_slot_format_rejected();
+    test_legacy_v1_data_is_kept();
     test_salvage_power_loss_preserves_pending();
     test_split_bank_salvage_and_power_loss();
+    test_every_fault_in_open();
+    test_unreadable_partition_is_not_formatted();
+    test_foreign_data_is_not_formatted();
+    test_partly_written_slot_is_not_reused();
+    test_any_failed_operation();
+    test_failed_compaction_keeps_the_index();
+    test_header_write_with_false_error();
+    test_sequence_is_not_used_twice();
+    test_ack_after_overflow_keeps_payload();
+    test_ack_with_compaction_keeps_payload();
     if (argc > 1)
         test_all_fixtures_from_file(argv[1]);
     return 0;

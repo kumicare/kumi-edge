@@ -11,7 +11,9 @@
     "deviceId",
     "gateways",
     "observations",
-    "expect"
+    "receivedAt",
+    "expect",
+    "expectCenter"
   ],
   "properties": {
     "fixtureVersion": {"const": "observation-fixture-v1"},
@@ -30,6 +32,12 @@
       "minItems": 1,
       "description": "Arrival order at the reconciler. Each item must also satisfy observation-v1.schema.json. Event order is recovered from frame evidence, not from this array order.",
       "items": {"type": "object"}
+    },
+    "receivedAt": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Time at which the center received each observation, in the same order.",
+      "items": {"type": "string", "format": "date-time"}
     },
     "expect": {
       "type": "object",
@@ -64,7 +72,62 @@
             "items": {"type": "string"}
           }
         }
-      }
+      },
+      "description": "Result of the batch model, which has no receipt times."
+    },
+    "expectCenter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcomes", "newTransitions", "transitions", "currentState"],
+      "properties": {
+        "outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "NEW_TRANSITION",
+              "REFRESH",
+              "SAME_FRAME",
+              "DUPLICATE",
+              "CONFLICT",
+              "AMBIGUOUS"
+            ]
+          }
+        },
+        "newTransitions": {
+          "type": "array",
+          "description": "Each entry is one new transition and at most one notification. arrival is the index of the observation that created it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["arrival", "eventType", "late"],
+            "properties": {
+              "arrival": {"type": "integer", "minimum": 0},
+              "eventType": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN"]},
+              "late": {"type": "boolean"}
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "description": "Stored transitions in event order with the combined counters of their frames.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["eventType", "counters"],
+            "properties": {
+              "eventType": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN"]},
+              "counters": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "integer", "minimum": 0}
+              }
+            }
+          }
+        },
+        "currentState": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN", null]}
+      },
+      "description": "Result of the center model after the last observation."
     }
   }
 }
