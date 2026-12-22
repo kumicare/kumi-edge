@@ -262,6 +262,42 @@ class ReconciliationFixtures(unittest.TestCase):
                 self.assertIsNone(result["currentState"])
                 self.assertEqual(result["logicalTransitionCount"], 0)
 
+    def test_intermediate_counter_does_not_hide_reset(self):
+        rapid = next(item for _, item in iter_fixtures()
+                     if item["name"] == "rapid-open-close-open")
+        check = observation_validator()
+        records = []
+        seen = set()
+        for observation in rapid["observations"]:
+            digest = observation["frameEvidence"]["digest"]
+            if digest in seen:
+                continue
+            seen.add(digest)
+            records.append(copy.deepcopy(observation))
+        stamps = (
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:01:00Z",
+            "2026-01-01T00:02:00Z",
+        )
+        counters = (180, 280, 79)
+        for observation, stamp, counter in zip(records, stamps, counters):
+            observation["observedAt"] = stamp
+            observation["frameEvidence"]["sensorExtendedCounter"] = counter
+            observation["frameEvidence"]["sensorFrameCounter"] = counter % 256
+            check.validate(observation)
+
+        last_two = reconcile(records[1:])
+        self.assertEqual(last_two["status"], "OK")
+        self.assertEqual(last_two["currentState"], "OPEN")
+
+        for arrival in permutations(records):
+            with self.subTest(arrival=[item["observationId"] for item in arrival]):
+                result = reconcile(list(arrival))
+                self.assertEqual(result["status"], "OK")
+                self.assertEqual(result["currentState"], "OPEN")
+                self.assertEqual(result["logicalTransitionCount"], 3)
+                self.assertEqual(result["transitionTypes"], ["OPEN", "CLOSED", "OPEN"])
+
     def test_strictly_separated_reset_and_delayed_replay_still_hold(self):
         reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
         late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")

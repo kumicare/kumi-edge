@@ -100,10 +100,11 @@ reconstructed from those two frames alone. Missing events never imply safety.
 - **Sensor reset.** A far-backward extended counter is only a candidate
   epoch split. Gap size alone is not reset evidence: the same rollback can
   be a delayed older frame. A reset is accepted only when every involved
-  record is `SYNCED` and every low-counter reception is strictly later than
-  every high-counter reception. Compare the latest high-cluster reception
-  with the earliest low-cluster reception across all gateways. If those
-  intervals touch or overlap, the batch is `AMBIGUOUS` and
+  record is `SYNCED` and the rollback is visible in reception-time order
+  across the whole history. A counter that sits between the two endpoints
+  must not hide a large rollback. Compare every high-counter reception
+  interval with every low-counter reception interval across all gateways.
+  If those intervals touch or overlap, the batch is `AMBIGUOUS` and
   `currentState` stays null. Counters from different epochs must not be
   compared as one series. The first authenticated frame of a confirmed new
   epoch is a new logical transition even if `eventType` is unchanged.
