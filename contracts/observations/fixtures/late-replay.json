@@ -78,6 +78,11 @@
       "source": "SYNTHETIC_OBSERVATION"
     }
   ],
+  "receivedAt": [
+    "2026-01-01T00:07:11Z",
+    "2026-01-01T00:09:00Z",
+    "2026-01-01T00:09:05Z"
+  ],
   "expect": {
     "status": "OK",
     "logicalTransitionCount": 2,
@@ -99,5 +104,39 @@
         "gateway-a"
       ]
     }
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "NEW_TRANSITION",
+      "DUPLICATE"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      },
+      {
+        "arrival": 1,
+        "eventType": "CLOSED",
+        "late": true
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "CLOSED",
+        "counters": [
+          79
+        ]
+      },
+      {
+        "eventType": "OPEN",
+        "counters": [
+          80
+        ]
+      }
+    ],
+    "currentState": "OPEN"
   }
 }
