@@ -1,0 +1,132 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "low-restart",
+  "description": "The counter goes back by fewer than 200 while the reception time is clearly later. This can be a restart or a wrong clock, so it is not treated as a late record.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a30c",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 12,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T01:00:00Z",
+      "monotonicMs": 12000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "75c83c684d9e51798574cbd8180618fdbe9958cd94f8aa7daf2729634ae5d60b",
+        "authenticated": true,
+        "sensorFrameCounter": 150,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a30d",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 13,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T01:10:00Z",
+      "monotonicMs": 13000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "ebaf84b2a1b89dd23123c450cd2385fb5b34a0e1897263019c141408e8506cdc",
+        "authenticated": true,
+        "sensorFrameCounter": 4,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b30e",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 14,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T01:20:00Z",
+      "monotonicMs": 14000,
+      "rssi": -72,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "ccc57cd360a5057aca8fdbcb1a16c1f87e2f45e7fa84af695f62fc8912d0813d",
+        "authenticated": true,
+        "sensorFrameCounter": 151,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "receivedAt": [
+    "2026-01-01T01:00:01Z",
+    "2026-01-01T01:10:01Z",
+    "2026-01-01T01:20:01Z"
+  ],
+  "expect": {
+    "status": "AMBIGUOUS",
+    "logicalTransitionCount": 0,
+    "refreshCount": 0,
+    "currentState": null,
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 1,
+    "lateCount": 0,
+    "transitionTypes": [],
+    "gatewayCoverage": {}
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "AMBIGUOUS",
+      "NEW_TRANSITION"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "CLOSED",
+        "late": false
+      },
+      {
+        "arrival": 2,
+        "eventType": "OPEN",
+        "late": false
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "CLOSED",
+        "counters": [
+          150
+        ]
+      },
+      {
+        "eventType": "OPEN",
+        "counters": [
+          151
+        ]
+      }
+    ],
+    "currentState": "OPEN"
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "late-split",
+  "description": "Gateway A missed a CLOSED between two OPEN frames. Gateway B delivers it later, so the second OPEN becomes a transition of its own.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a303",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 3,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:11:00Z",
+      "monotonicMs": 3000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "b9e54139262fe20beabb80dfea67c037558741a671cbc252ebcf15277a8c5b5f",
+        "authenticated": true,
+        "sensorFrameCounter": 90,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a304",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 4,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:11:20Z",
+      "monotonicMs": 4000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "add015178db34ecb8913407bb39d63cda00c6f0d26bf2cfb42984fbd1b0f108a",
+        "authenticated": true,
+        "sensorFrameCounter": 92,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b305",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 5,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:11:10Z",
+      "monotonicMs": 5000,
+      "rssi": -72,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "98ec9a753bd16087493bdfa17d991e4ab8b3bac7a4ecd7dd4ecad7c01fb60a7b",
+        "authenticated": true,
+        "sensorFrameCounter": 91,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "receivedAt": [
+    "2026-01-01T00:11:01Z",
+    "2026-01-01T00:11:21Z",
+    "2026-01-01T00:12:00Z"
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 3,
+    "refreshCount": 0,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 1,
+    "transitionTypes": [
+      "OPEN",
+      "CLOSED",
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:OPEN:90": [
+        "gateway-a"
+      ],
+      "front-door:0:CLOSED:91": [
+        "gateway-b"
+      ],
+      "front-door:0:OPEN:92": [
+        "gateway-a"
+      ]
+    }
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "REFRESH",
+      "NEW_TRANSITION"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      },
+      {
+        "arrival": 2,
+        "eventType": "CLOSED",
+        "late": true
+      },
+      {
+        "arrival": 2,
+        "eventType": "OPEN",
+        "late": true
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "OPEN",
+        "counters": [
+          90
+        ]
+      },
+      {
+        "eventType": "CLOSED",
+        "counters": [
+          91
+        ]
+      },
+      {
+        "eventType": "OPEN",
+        "counters": [
+          92
+        ]
+      }
+    ],
+    "currentState": "OPEN"
+  }
+}

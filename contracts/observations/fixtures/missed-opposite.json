@@ -1,0 +1,104 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "missed-opposite",
+  "description": "Both boards missed the CLOSED between two openings. The evidence shows a refresh; the second opening cannot be recovered.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a30f",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 15,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T01:30:00Z",
+      "monotonicMs": 15000,
+      "rssi": -60,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "336795351c6f211596fcf9ac26ad386ce44c86e510d6b2ad3c6ad0bfa321d32f",
+        "authenticated": true,
+        "sensorFrameCounter": 170,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b310",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 16,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T01:45:00Z",
+      "monotonicMs": 16000,
+      "rssi": -72,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "c543afd94ca441a40f73249428ee8acbfe50c64f3e34e6714b70378dbb86679d",
+        "authenticated": true,
+        "sensorFrameCounter": 190,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "receivedAt": [
+    "2026-01-01T01:30:01Z",
+    "2026-01-01T01:45:01Z"
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 1,
+    "refreshCount": 1,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:OPEN:170": [
+        "gateway-a",
+        "gateway-b"
+      ]
+    }
+  },
+  "expectCenter": {
+    "outcomes": [
+      "NEW_TRANSITION",
+      "REFRESH"
+    ],
+    "newTransitions": [
+      {
+        "arrival": 0,
+        "eventType": "OPEN",
+        "late": false
+      }
+    ],
+    "transitions": [
+      {
+        "eventType": "OPEN",
+        "counters": [
+          170,
+          190
+        ]
+      }
+    ],
+    "currentState": "OPEN"
+  }
+}
