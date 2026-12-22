@@ -1,5 +1,12 @@
-user door-sensor
-topic write care/v1/home/main/device/front-door/event
+# One account per board. Each may only write its own exact observation topic.
+user gateway-a
+topic write care/observation/v1/home/main/gateway/gateway-a/device/front-door
+
+user gateway-b
+topic write care/observation/v1/home/main/gateway/gateway-b/device/front-door
 
 user care-backend
+topic read care/observation/v1/home/main/gateway/+/device/+
+# Rollback only: the previous kumi-center reads this topic and no account may write it.
+# Remove the next line when the rollback window closes.
 topic read care/v1/home/main/device/+/event
