@@ -363,7 +363,7 @@ class LayoutTests(unittest.TestCase):
     def test_app_sources(self):
         sources = {path.name: path.read_text() for path in (APP / "src").glob("*.[ch]pp")}
         self.assertEqual(sorted(sources),
-                         ["ble_radio.hpp", "main.cpp", "provisioning.cpp", "provisioning.hpp"])
+                         ["ble_radio.hpp", "main.cpp", "provisioning.cpp", "provisioning.hpp", "safe_start.hpp"])
         text = "\n".join(sources.values())
         # Saved data is never erased, and the network has one switch, inside the pipeline.
         for banned in ("nvs_flash_erase", "nvs_flash_deinit", "nvs_erase", "partition_erase",
@@ -374,6 +374,9 @@ class LayoutTests(unittest.TestCase):
             self.assertIn(call, start)
             self.assertEqual(text.count(call), 1)
         self.assertNotIn("KUMI_SNTP_SERVER", CI.read_text())
+        # After a crash the serial port comes first, and the boot counter is saved later.
+        self.assertRegex(sources["main.cpp"], r"if \(const char \*crash = crash_reason\(reason\)\)\n"
+                         r" +hold_after_crash\(crash, sha256, image\);\n +owner\.start\(")
 
     def test_time_server(self):
         self.assertIn("extra_scripts = pre:time_server.py\n", (APP / "platformio.ini").read_text())

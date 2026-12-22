@@ -39,8 +39,7 @@ bool Provisioning::tick(Millis now) {
         return restart;
     }
     // Quiet first: an installer that sends now must not land inside an older request.
-    if (now - last_input_ms_ >= settings::RequestParser::kIdleTimeoutMs &&
-        now - last_ready_ms_ >= kAnnounceMs) {
+    if (quiet(now) && now - last_ready_ms_ >= kAnnounceMs) {
         last_ready_ms_ = now;
         line("ready version=%u target=%s", static_cast<unsigned>(settings::kImageVersion),
              device::to_string(target_));
@@ -89,7 +88,7 @@ bool Provisioning::answer_request() {
             line("result crc=%s refused=%s", crc, reason);
             return false;
         }
-        owner_.stop_capture();
+        recorder_.stop();
         report = settings::save_profile(store_, image_, len, target_);
     }
     char text[settings::kReportTextMax];
@@ -101,11 +100,11 @@ bool Provisioning::answer_request() {
 // Stored records go to the route of the settings that are active when they are sent, so
 // settings with another route have to wait for them. Returns nullptr to accept.
 const char *Provisioning::refusal(std::size_t len) {
-    const pipeline::Status status = owner_.status();
+    const Held held = recorder_.held();
     // While the outbox fails, one record can wait in RAM, and a restart would lose it.
-    if (status.outbox != OutboxStatus::Ok || status.waiting)
+    if (held.outbox != OutboxStatus::Ok || held.waiting)
         return "outbox_unknown";
-    if (status.pending == 0)
+    if (held.pending == 0)
         return nullptr;
     // The same route keeps them deliverable. That includes the old settings coming
     // back, so the comparison is with the saved route and not with the active profile.

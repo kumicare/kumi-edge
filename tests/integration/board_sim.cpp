@@ -104,7 +104,8 @@ struct Sim {
     pipeline::Pipeline owner{
         {board, store, flash, radio, crypto, sha256, random, board_clock, wifi, mqtt, watchdog}};
     Stdio port;
-    edge::Provisioning provisioning{port, owner, store, sha256, image, target};
+    edge::PipelineRecorder recorder{owner};
+    edge::Provisioning provisioning{port, recorder, store, sha256, image, target};
 
     Sim(const char *path, settings::BoardTarget chip) : dir(path), target(chip) {
         std::ifstream outbox(dir + "/outbox", std::ios::binary);

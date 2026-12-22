@@ -19,6 +19,32 @@ class SerialPort {
     virtual void write(const char *text, std::size_t len) = 0;
 };
 
+// The records that new settings must not orphan.
+struct Held {
+    OutboxStatus outbox;
+    bool waiting; // one more record is only in RAM
+    std::size_t pending;
+};
+class Recorder {
+  public:
+    virtual ~Recorder() = default;
+    virtual Held held() const = 0;
+    virtual void stop() = 0; // no new records from here on
+};
+
+class PipelineRecorder final : public Recorder {
+  public:
+    explicit PipelineRecorder(pipeline::Pipeline &owner) : owner_(owner) {}
+    Held held() const override {
+        const pipeline::Status status = owner_.status();
+        return {status.outbox, status.waiting, status.pending};
+    }
+    void stop() override { owner_.stop_capture(); }
+
+  private:
+    pipeline::Pipeline &owner_;
+};
+
 // Accepts new settings over the serial port at any time, while capture goes on.
 // Protocol: tools/provision/README.md. Call from the task that owns the pipeline.
 class Provisioning {
@@ -29,15 +55,20 @@ class Provisioning {
     static constexpr Millis kSettleMs = 1000;
 
     // Everything is borrowed. `image` belongs to this object after Pipeline::start().
-    Provisioning(SerialPort &port, pipeline::Pipeline &owner, settings::Store &store,
+    Provisioning(SerialPort &port, Recorder &recorder, settings::Store &store,
                  observation::Sha256 &sha256, settings::ImageBuffer &image,
                  settings::BoardTarget target)
-        : port_(port), owner_(owner), store_(store), sha256_(sha256), image_(image), parser_(image),
-          target_(target) {}
+        : port_(port), recorder_(recorder), store_(store), sha256_(sha256), image_(image),
+          parser_(image), target_(target) {}
 
     // Call after every Pipeline::tick(). After true the caller must send out the
     // answer and restart, without another Pipeline::tick().
     bool tick(Millis now);
+
+    // No request is arriving or waiting for its answer.
+    bool quiet(Millis now) const {
+        return !deciding_ && now - last_input_ms_ >= settings::RequestParser::kIdleTimeoutMs;
+    }
 
   private:
     void receive(Millis now);
@@ -48,7 +79,7 @@ class Provisioning {
     void line(const char *format, ...) __attribute__((format(printf, 2, 3)));
 
     SerialPort &port_;
-    pipeline::Pipeline &owner_;
+    Recorder &recorder_;
     settings::Store &store_;
     observation::Sha256 &sha256_;
     settings::ImageBuffer &image_;

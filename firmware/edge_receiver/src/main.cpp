@@ -9,6 +9,7 @@
 #include "pipeline.hpp"
 #include "provisioning.hpp"
 #include "psa_aes_ccm.hpp"
+#include "safe_start.hpp"
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -21,6 +22,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 
 #if CONFIG_LOG_MAXIMUM_LEVEL > 2
 #error "ESP-IDF logs above WARN can contain addresses and host names"
@@ -122,6 +125,58 @@ device::RestartReason restart_reason(esp_reset_reason_t reason) {
     }
 }
 
+// Returns nullptr after a start that a person or this app asked for.
+const char *crash_reason(esp_reset_reason_t reason) {
+    switch (reason) {
+    case ESP_RST_POWERON:
+    case ESP_RST_EXT:
+    case ESP_RST_SW:
+    case ESP_RST_DEEPSLEEP:
+    case ESP_RST_USB:
+    case ESP_RST_JTAG:
+        return nullptr;
+    case ESP_RST_PANIC:
+        return "panic";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+        return "watchdog";
+    case ESP_RST_BROWNOUT:
+        return "brownout";
+    default:
+        return "other";
+    }
+}
+
+[[noreturn]] void restart() {
+    uart.finish();
+    esp_restart();
+}
+
+// Returns when the normal start is due.
+void hold_after_crash(const char *reason, observation::Sha256 &sha256,
+                      settings::ImageBuffer &image) {
+    if (board.open_store() != settings::StoreStatus::Ok)
+        return; // the pipeline reports that and starts no radio
+    // On the heap, which is still unused, because its outbox is needed only here.
+    const std::unique_ptr<edge::SafeStart> safe(
+        new (std::nothrow) edge::SafeStart(uart, flash, store, sha256, image, kTarget));
+    if (!safe)
+        return;
+    log_line("SAFE_START reason=%s radio_starts_in_s=%u", reason,
+             static_cast<unsigned>(edge::SafeStart::kHoldMs / 1000));
+    for (;;) {
+        switch (safe->tick(static_cast<edge::Millis>(esp_timer_get_time() / 1000))) {
+        case edge::SafeStart::Step::Restart:
+            restart();
+        case edge::SafeStart::Step::Start:
+            return;
+        case edge::SafeStart::Step::Wait:
+            vTaskDelay(kTickDelay);
+        }
+    }
+}
+
 // Never used stack in bytes, per task. ESP-IDF takes this snapshot with interrupts
 // disabled, so a task that ends meanwhile is safe, but do not do it often.
 void log_stacks() {
@@ -160,7 +215,8 @@ void run_owner(void *) {
     static settings::ImageBuffer image;
     static pipeline::Pipeline owner({board, store, flash, radio, crypto, sha256, random,
                                      net.clock(), net.wifi(), mqtt, watchdog});
-    static edge::Provisioning provisioning(uart, owner, store, sha256, image, kTarget);
+    static edge::PipelineRecorder recorder(owner);
+    static edge::Provisioning provisioning(uart, recorder, store, sha256, image, kTarget);
     static char text[pipeline::kStatusTextMax];
 
     (void)uart.begin(); // without it the board is silent, but it still captures
@@ -169,6 +225,8 @@ void run_owner(void *) {
              esp_app_get_elf_sha256_str(), static_cast<int>(reason),
              KUMI_SNTP_DEFAULT ? "default" : "custom");
     owner.health().set_restart_reason(restart_reason(reason));
+    if (const char *crash = crash_reason(reason))
+        hold_after_crash(crash, sha256, image);
     owner.start(image, kTarget);
     if (!owner.settings().ok() && settings::format_report(owner.settings(), text, sizeof(text)))
         log_line("SETTINGS %s", text);
@@ -179,10 +237,8 @@ void run_owner(void *) {
         const std::int64_t begin_us = esp_timer_get_time();
         const bool report_due = owner.tick();
         longest_us = std::max(longest_us, esp_timer_get_time() - begin_us);
-        if (provisioning.tick(static_cast<edge::Millis>(esp_timer_get_time() / 1000))) {
-            uart.finish();
-            esp_restart();
-        }
+        if (provisioning.tick(static_cast<edge::Millis>(esp_timer_get_time() / 1000)))
+            restart();
         if (report_due) {
             // The app never formats it: the content may be events that were not sent.
             if (owner.status().outbox == OutboxStatus::Corrupt)

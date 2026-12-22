@@ -2,6 +2,7 @@
 // components on the simulated board of tests/pipeline.
 #include "../pipeline/rig.hpp"
 #include "provisioning.hpp"
+#include "safe_start.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -48,11 +49,12 @@ struct Port final : edge::SerialPort {
 struct App {
     Node node;
     Port port;
+    edge::PipelineRecorder recorder{*node.pipe};
     edge::Provisioning provisioning;
     bool restarted = false;
 
     explicit App(World &world)
-        : node(world), provisioning(port, *node.pipe, world.store, node.sha256, node.scratch,
+        : node(world), provisioning(port, recorder, world.store, node.sha256, node.scratch,
                                     settings::BoardTarget::esp32) {
         node.start();
     }
@@ -71,14 +73,17 @@ struct App {
         port.out.clear();
         send(image);
         tick(200);
+        return result(port.out, image);
+    }
+    static std::string result(const std::string &out, const test::Bytes &image) {
         char expected[40];
         std::snprintf(expected, sizeof(expected), "\r\nkumi-prov result crc=%02x%02x%02x%02x ",
                       image[7], image[8], image[9], image[10]);
-        const std::size_t at = port.out.find(expected);
-        if (at == std::string::npos || port.out.find("result") != port.out.rfind("result"))
+        const std::size_t at = out.find(expected);
+        if (at == std::string::npos || out.find("result") != out.rfind("result"))
             return "";
         const std::size_t start = at + std::strlen(expected);
-        return port.out.substr(start, port.out.find("\r\n", start) - start);
+        return out.substr(start, out.find("\r\n", start) - start);
     }
 };
 
@@ -228,6 +233,109 @@ void test_other_route_is_refused_while_records_wait() {
         CHECK(app.request(values().set(field, "other").image()) == "profile=ok store=ok");
         CHECK(app.restarted);
     }
+}
+
+// The route fingerprint exists twice. With a record stored, the pipeline has saved its own,
+// and the same settings are accepted only if the copy in Provisioning gives the same value.
+void test_both_route_fingerprints_agree() {
+    const auto check = [](test::Values v) {
+        v.set(Field::SensorBindkey, std::string(reinterpret_cast<const char *>(kKey), 16));
+        World world(v);
+        App app(world);
+        app.node.offline();
+        app.node.hear(0);
+        app.tick(20);
+        CHECK(app.node.status().pending == 1 && world.store.flash.count("route") == 1);
+        CHECK(app.request(v.image()) == "profile=ok store=ok");
+    };
+    check(values());
+    check(test::largest_values());
+    for (const Field field : {Field::GatewayId, Field::HomeId, Field::DeviceId, Field::MqttHost})
+        check(values().set(field, "x"));
+}
+
+struct Safe {
+    World &world;
+    HostSha256 sha256;
+    settings::ImageBuffer image;
+    Port port;
+    edge::SafeStart start;
+    Millis now = 300;
+    using Step = edge::SafeStart::Step;
+    explicit Safe(World &w)
+        : world(w), start(port, w.flash, w.store, sha256, image, settings::BoardTarget::esp32) {}
+    Step tick(Millis ms) {
+        Step step = Step::Wait;
+        for (const Millis end = now + ms; now < end && step == Step::Wait; now += 20) {
+            port.arrive();
+            step = start.tick(now);
+        }
+        return step;
+    }
+    Step request(const test::Bytes &bytes) {
+        port.out.clear();
+        port.wire.insert(port.wire.end(), bytes.begin(), bytes.end());
+        return tick(4000);
+    }
+};
+
+// The first 30 s after a crash. No pipeline exists, so nothing can start the radio.
+void test_safe_start() {
+    using Step = Safe::Step;
+    World world(capture_only());
+    {
+        App app(world);
+        app.node.hear(0);
+        app.tick(20);
+    }
+    const Saved before = saved(world);
+    const test::Bytes outbox = world.flash.chip.bytes();
+    const int changes = world.flash.changes;
+    {
+        Safe safe(world);
+        CHECK(safe.tick(29980) == Step::Wait);
+        CHECK(count(safe.port.out, kReady) == 28);
+        CHECK(safe.tick(100) == Step::Start);
+    }
+    const test::Bytes other = values().set(Field::HomeId, "other").image();
+    {
+        Safe safe(world);
+        CHECK(safe.request(other) == Step::Wait);
+        CHECK(App::result(safe.port.out, other) == "refused=outbox_pending");
+        // Noise makes it wait longer, but not for ever.
+        while (safe.now < 59000) {
+            safe.port.wire.push_back('x');
+            CHECK(safe.tick(1000) == Step::Wait);
+        }
+        safe.port.wire.push_back('x');
+        CHECK(safe.tick(2000) == Step::Start);
+    }
+    {
+        // A request just before the end is still answered.
+        Safe safe(world);
+        CHECK(safe.tick(29500) == Step::Wait);
+        CHECK(safe.request(other) == Step::Wait || has(safe.port.out, "result"));
+        CHECK(App::result(safe.port.out, other) == "refused=outbox_pending");
+    }
+    {
+        // Unreadable at first, then readable again.
+        Safe safe(world);
+        world.flash.fail_reads = 1 << 30;
+        CHECK(safe.request(values().image()) == Step::Wait);
+        CHECK(App::result(safe.port.out, values().image()) == "refused=outbox_unknown");
+        world.flash.fail_reads = 0;
+        CHECK(safe.tick(3000) == Step::Wait);
+        // Up to here nothing was written.
+        CHECK(world.flash.changes == changes && world.flash.chip.bytes() == outbox);
+        CHECK(saved(world) == before);
+        CHECK(safe.request(values().image()) == Step::Restart);
+        CHECK(App::result(safe.port.out, values().image()) == "profile=ok store=ok");
+        CHECK(world.flash.chip.bytes() == outbox);
+    }
+    const auto records = pending(world);
+    App app(world); // now in lab_network mode
+    app.tick(1000);
+    CHECK(records.size() == 1 && delivered(world) == records);
 }
 
 // Frames that are still in the radio queue count as well.
@@ -438,6 +546,8 @@ int main() {
     test_blank_board();
     test_same_route_keeps_the_records();
     test_other_route_is_refused_while_records_wait();
+    test_both_route_fingerprints_agree();
+    test_safe_start();
     test_queued_frames_block_another_route();
     test_old_route_can_return();
     test_damaged_settings_can_be_replaced();

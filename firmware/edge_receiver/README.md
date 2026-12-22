@@ -87,6 +87,24 @@ With another route they would go to the wrong place. So the board keeps its old 
 A new Wi-Fi name, a new password or a change from `capture_only` to `lab_network` is
 accepted, because the route stays the same. There is no command that deletes events.
 
+### What if the board keeps crashing?
+
+After a crash, a watchdog reset or a drop of the supply voltage, the board first waits 30
+seconds with Bluetooth and Wi-Fi off. It then starts normally. So even a board that crashes
+when the radio starts can get new settings:
+
+```text
+SAFE_START reason=panic radio_starts_in_s=30
+```
+
+- Send the settings while the board waits. The same rules apply as above.
+- If data is still arriving after 30 seconds, it waits longer, up to 60 seconds.
+- Events during the wait are missed.
+- The wait writes nothing to flash. Each start after it saves the boot counter once, so a
+  board that crashes all day writes at most every 30 seconds.
+- `reason` is `panic`, `watchdog`, `brownout` (the supply voltage dropped) or `other`.
+- If this line comes back again and again, disconnect the board and ask for help.
+
 ## Time server
 
 Events are sent only after the board knows the time. In `lab_network` it asks the public
@@ -112,6 +130,7 @@ raw sensor data or the bytes that were received over USB.
 | --- | --- | --- |
 | `BOOT` | each start | `reset_code`, `time_server` |
 | `ERROR outbox` | every 5 s | the event storage holds unknown data, see below |
+| `SAFE_START` | start after a crash | `reason`, see above |
 | `SETTINGS` | start without valid settings | which fields are missing |
 | `PIPELINE` | every 5 s | `capture`, `pending`, `lost_full`, `auth_failed` |
 | `HEARTBEAT` | every 5 s | `scanner`, `sensor`, `connectivity`, `restart` |
