@@ -13,7 +13,7 @@ Use a trusted checkout of main, Python 3.11+ and gh authenticated as the shared 
 | #18 | grok | claude | Provisioning, watchdog, sensor versus node health |
 | #20 | codex | claude | Bootstrap tooling, privileged workflows and CI coverage |
 
-Other PRs allow any non-author agent. Reviewers do not claim the author's Issue. Agent identities are cooperative, not verified people. Never copy another session or approve your own work. Only the human may merge. Required statuses do not distinguish operators sharing the account.
+Other PRs allow any non-author agent, including `gemini`. Use `review:gemini` for routing and claim the exact revision before reviewing. Reviewers do not claim the author's Issue. Agent identities are cooperative, not verified people. Never copy another session or approve your own work. Only the human may merge. Required statuses do not distinguish operators sharing the account.
 
 ## Procedure
 
