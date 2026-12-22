@@ -2,6 +2,7 @@
 """Back up an ESP32 or ESP32-S3 board and decide if a test flash is safe. See README.md."""
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -56,8 +57,19 @@ def write_private(path, data):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'wb') as out:
         out.write(data)
-        out.flush()
-        os.fsync(out.fileno())
+    sync(path)
+
+
+def sync(path):
+    """Wait until a file or folder is really on the disk. The computer may lose power with the board."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+        if hasattr(fcntl, 'F_FULLFSYNC'):  # macOS: fsync alone may leave data in the disk cache
+            with contextlib.suppress(OSError):
+                fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
+    finally:
+        os.close(descriptor)
 
 
 def need_space(count):
@@ -159,26 +171,34 @@ class Board:
     def read_flash(self, offset, size, path):
         write_private(path, b'')  # esptool keeps the mode of an existing file
         self.read('read-flash', '--no-progress', hex(offset), hex(size), str(path))
+        sync(path)
         data = path.read_bytes()
         if len(data) != size:
             raise Refuse(f'the backup is cut off: {len(data)} of {size} bytes')
         return data
 
     def equals(self, path):
-        """Compare the whole flash with a file. The chip calculates the MD5, nothing is written."""
-        result = self._connected(['verify-flash', '0x0', str(path)])
-        if result.returncode == 0 and 'Verification successful (digest matched).' in result.stdout:
-            return True
-        if 'Verification failed (digest mismatch).' in result.stdout:
-            return False
-        raise Refuse(f'the comparison did not finish. {esptool_error(result.stdout)}')
+        """Compare the whole flash with a file."""
+        return self.compare([(0, path)]) == [True]
+
+    def compare(self, files):
+        """Compare areas with files. The chip calculates each MD5, nothing is written."""
+        result = self._connected(['verify-flash', *file_args(files)])
+        answers = [found == 'successful' for found in
+                   re.findall(r'^Verification (successful|failed) \(digest', result.stdout, re.M)]
+        if len(answers) != len(files) or all(answers) != (result.returncode == 0):
+            raise Refuse(f'the comparison did not finish. {esptool_error(result.stdout)}')
+        return answers
 
     def write(self, files):
-        """The only call that changes a board. Used by write_board() after all checks."""
-        args = [str(item) for offset, path in files for item in (hex(offset), path)]
-        result = self._connected(['write-flash', '--no-progress', *WRITE_OPTIONS, *args])
+        """The only call that changes a board. Used by carry_out() after all checks."""
+        result = self._connected(['write-flash', '--no-progress', *WRITE_OPTIONS, *file_args(files)])
         if result.returncode:
             raise Refuse(f'the write failed. {esptool_error(result.stdout)}')
+
+
+def file_args(files):
+    return [str(item) for offset, path in files for item in (hex(offset), path)]
 
 
 def esptool_error(text):
@@ -200,7 +220,7 @@ class Backup:
         if not re.fullmatch(r'esp32(s3)?-\d{8}-\d{6}', name):
             raise Refuse('this is not a backup name, it looks like esp32-20260102-030405')
         self.name, folder = name, BACKUPS / name
-        self.path = folder / 'flash.bin'
+        self.path, self.plan = folder / 'flash.bin', folder / 'plan'
         for path, mode in ((folder, 0o700), (self.path, 0o600), (folder / 'backup.json', 0o600)):
             try:
                 info = path.lstat()
@@ -248,7 +268,9 @@ def make_backup(board):
         info = dict(chip=board.chip.name, flash_size=board.size, sha256=sha256(image), salt=salt.hex(),
                     mac_tag=mac_tag(salt, board.mac).hex(), esptool=ESPTOOL_VERSION)
         write_private(ready / 'backup.json', json.dumps(info, indent=2).encode())
+        sync(ready)
         ready.rename(BACKUPS / name)
+        sync(BACKUPS)
     return Backup(name)
 
 
@@ -310,13 +332,17 @@ def show_table(title, table):
         print(f'  {p}')
 
 
-def approve(backup, table, writes):
-    """Print the plan. Refuse it if any rule fails."""
-    show_table('Layout on the board now:', parse_table(backup.image[TABLE_OFFSET:FIRST_PARTITION], backup.size))
-    show_table('Layout after writing:', table)
+def show_writes(writes):
     print('These areas would be erased and written:')
     for w in writes:
         print(f'  {w.name:<16} {span(w.offset, w.end)}  SHA-256 {sha256(w.data)}')
+
+
+def approve(backup, table, writes):
+    """Print the plan for a board that is equal to the backup. Refuse it if any rule fails."""
+    show_table('Layout in the backup:', parse_table(backup.image[TABLE_OFFSET:FIRST_PARTITION], backup.size))
+    show_table('Layout after writing:', table)
+    show_writes(writes)
     problems, notes = check_plan(backup.chip, backup.image, table, writes)
     for note in notes:
         print(f'Note: {note}.')
@@ -332,35 +358,177 @@ def confirm(phrase):
         raise Refuse('the confirmation was not typed')
 
 
+# --- writing and recovery ---------------------------------------------------------------------
+
+
+def save_plan(backup, writes):
+    """Store what will be written beside the backup, before the first write. recover needs it."""
+    with work_folder() as work:
+        new = work / 'plan'
+        new.mkdir(mode=0o700)
+        for number, w in enumerate(writes):
+            write_private(new / f'{number}.bin', w.data)
+        info = dict(chip=backup.chip.name, flash_size=backup.size, backup_sha256=backup.digest,
+                    writes=[dict(name=w.name, offset=w.offset, size=len(w.data), sha256=sha256(w.data))
+                            for w in writes])
+        write_private(new / 'plan.json', json.dumps(info, indent=2).encode())
+        sync(new)
+        if backup.plan.exists():  # from an earlier write, but the board is equal to the backup again
+            backup.plan.rename(work / 'old')
+        new.rename(backup.plan)
+        sync(backup.plan.parent)
+
+
+def load_plan(backup):
+    """Load an unfinished plan and check it with the same rules as a new one."""
+    try:
+        info = json.loads((backup.plan / 'plan.json').read_text())
+    except FileNotFoundError:
+        raise Refuse(f'no unfinished write is stored with backup {backup.name}') from None
+    except ValueError:
+        raise Refuse('the stored plan is damaged') from None
+    try:
+        if (info['chip'], info['flash_size'], info['backup_sha256']) != (backup.chip.name, backup.size,
+                                                                         backup.digest):
+            raise Refuse('the stored plan belongs to another backup')
+        writes = tuple(Write(w['name'], w['offset'], (backup.plan / f'{number}.bin').read_bytes())
+                       for number, w in enumerate(info['writes']))
+        stored = [(w['size'], w['sha256']) for w in info['writes']]
+        if [(len(w.data), sha256(w.data)) for w in writes] != stored or len(writes) != 3:
+            raise Refuse('the stored plan is damaged')
+        table = parse_table(writes[1].data, backup.size)
+        problems, _ = check_plan(backup.chip, backup.image, table, writes)
+    except (OSError, KeyError, TypeError):
+        raise Refuse('the stored plan is damaged') from None
+    if problems:
+        raise Refuse('the stored plan is not safe')
+    return writes
+
+
+def unfinished():
+    return sorted(path.parent.name for path in BACKUPS.glob('esp32*/plan'))
+
+
+def forget_plans(board):
+    """Remove the stored plans of this board after its flash was proven complete."""
+    for name in unfinished():
+        with contextlib.suppress(Refuse):
+            backup = Backup(name)
+            backup.check_board(board)
+            with work_folder() as work:
+                backup.plan.rename(work / 'done')
+
+
+def check_outside(board, backup, writes):
+    """Prove that every byte outside the planned areas is equal to the backup."""
+    board.inspect()
+    backup.check_board(board)
+    table = parse_table(backup.image[TABLE_OFFSET:FIRST_PARTITION], backup.size)
+    planned = sorted((w.offset, w.end) for w in writes)
+    edges = sorted({0, backup.size, *(edge for area in planned for edge in area),
+                    *(edge for p in table for edge in (p.offset, p.end))})
+    areas = [(start, end) for start, end in zip(edges, edges[1:])
+             if not any(a <= start and end <= b for a, b in planned)]
+    with work_folder() as work:
+        files = []
+        for start, end in areas:
+            write_private(work / f'{start}.bin', backup.image[start:end])
+            files.append((start, work / f'{start}.bin'))
+        same = board.compare(files)
+        if all(same):
+            return
+        raw = board.read_flash(TABLE_OFFSET, SECTOR, work / 'table.bin')
+    changed = [next((p.label for p in table if p.offset <= start < p.end), 'no partition') + ' ' + span(start, end)
+               for (start, end), equal in zip(areas, same) if not equal]
+    message = 'other areas changed since the backup, nothing more was written: ' + ', '.join(changed)
+    try:
+        parse_table(raw, backup.size)
+    except Refuse:
+        raise Refuse(f'{message}. The partition table is damaged too. This tool cannot repair the board safely. '
+                     'Keep all backups and ask the maintainer') from None
+    raise Refuse(f'{message}. This is normal if a firmware ran in between. Make a new backup and use it with '
+                 'flash or restore')
+
+
+def write_steps(writes):
+    """Order of writing: the first app sector is erased first and written last.
+
+    An app without its first sector cannot start. So after a power cut no half-written firmware
+    runs and changes saved settings, and recovery can prove that they are untouched.
+    """
+    boot, table, app = writes
+    steps = [[(app.offset, b'\xff' * SECTOR)], [(boot.offset, boot.data), (table.offset, table.data)]]
+    if len(app.data) > SECTOR:
+        steps[1].insert(0, (app.offset + SECTOR, app.data[SECTOR:]))
+    steps[1].append((app.offset, app.data[:SECTOR]))
+    return steps
+
+
+def carry_out(board, backup, writes):
+    """Write, prove the whole flash, and try once more by itself if the connection failed."""
+    with work_folder() as work:
+        steps = []
+        for number, step in enumerate(write_steps(writes)):
+            steps.append([(offset, work / f'{number}-{offset}.bin') for offset, _ in step])
+            for (_, data), (_, path) in zip(step, steps[-1]):
+                write_private(path, data)
+        write_private(work / 'expected.bin', apply_writes(backup.image, writes))
+        print('Writing. Do not unplug the board.')
+        for last in (False, True):
+            try:
+                for files in steps:
+                    board.write(files)
+                if not board.equals(work / 'expected.bin'):
+                    raise Refuse('the flash is not as expected after writing')
+                break
+            except Refuse as error:
+                if last:
+                    raise
+                print(f'The write did not finish: {error}.\nChecking the board, then trying once more.')
+                time.sleep(3)  # USB needs a moment after a loose contact
+                check_outside(board, backup, writes)
+    forget_plans(board)
+
+
 def write_board(board, backup, table, writes, action):
     """Write an approved plan. `backup` must be equal to the whole flash right before the write."""
     approve(backup, table, writes)
-    need_space(2 * backup.size)
+    need_space(3 * backup.size)
     board.inspect()
     backup.check_board(board)
     confirm(f'{action} {backup.chip.name}')
+    print('Checking the board again.')
+    board.inspect()
+    backup.check_board(board)
+    if not board.equals(backup.path):
+        raise Refuse('the board changed after this backup')
+    save_plan(backup, writes)
+    carry_out(board, backup, writes)
+
+
+def recover(board, backup, new):
+    """Finish an interrupted write, or put the content of the backup back into the same areas."""
+    planned = load_plan(backup)
+    writes = planned if new else tuple(Write(w.name, w.offset, backup.image[w.offset:w.end]) for w in planned)
+    need_space(3 * backup.size)
+    board.inspect()
+    backup.check_board(board)
     with work_folder() as work:
         files = []
         for number, w in enumerate(writes):
             write_private(work / f'{number}.bin', w.data)
             files.append((w.offset, work / f'{number}.bin'))
-        write_private(work / 'expected.bin', apply_writes(backup.image, writes))
-        print('Checking the board again.')
-        board.inspect()
-        backup.check_board(board)
-        if not board.equals(backup.path):
-            raise Refuse('the board changed after this backup. Make a new backup and start again')
-        print('Writing. Do not unplug the board.')
-        try:
-            board.write(files)
-            if not board.equals(work / 'expected.bin'):
-                raise Refuse('the flash is not as expected after writing')
-        except BaseException as error:
-            print('\nThe write may not be complete. Leave the board connected, make a new backup,\n'
-                  'and run the same command again with the new backup. Keep the first backup.', file=sys.stderr)
-            if isinstance(error, (Refuse, KeyboardInterrupt)):
-                raise
-            raise Refuse('the write stopped') from error
+        complete = all(board.compare(files))
+    if complete:
+        print('These areas are complete already. Nothing was written, other areas were not compared.')
+        forget_plans(board)
+        return
+    check_outside(board, backup, planned)
+    print('Saved settings, the outbox and all other areas are equal to the backup.')
+    show_writes(writes)
+    confirm(f'RECOVER {backup.chip.name}')
+    check_outside(board, backup, planned)
+    carry_out(board, backup, writes)
 
 
 # --- commands ---------------------------------------------------------------------------------
@@ -379,7 +547,7 @@ def run(args):
         print(f'Chip: {b.chip.name}, flash: {b.size >> 20} MiB, secure boot: off, flash encryption: off')
         with work_folder() as work:
             raw = b.read_flash(TABLE_OFFSET, SECTOR, work / 'table.bin')
-        show_table('Layout on the board now:', parse_table(raw, b.size))
+        show_table('Layout on the board:', parse_table(raw, b.size))
         print('Done. Nothing was written.')
     elif args.command == 'backup':
         saved = make_backup(board())
@@ -405,6 +573,9 @@ def run(args):
         saved = Backup(args.backup)
         write_board(board(), saved, *plan_from_build(args.build, saved.chip, saved.size), 'FLASH')
         print('Done and checked. The test firmware starts when you unplug the board and plug it in again.')
+    elif args.command == 'recover':
+        recover(board(), Backup(args.backup), args.to == 'new')
+        print('Done. Unplug the board and plug it in again to start it.')
     else:
         original, saved = Backup(args.original), Backup(args.backup)
         b = board()
@@ -436,19 +607,25 @@ def parse_args(argv):
     add('flash', 'write a test build after all checks and a typed confirmation', build=build, backup=backup)
     add('restore', 'write the original bootloader, layout and app back', original='name of the first backup',
         backup='name of a new backup of the board as it is now')
+    add('recover', 'repair the board after an interrupted flash or restore',
+        backup='name of the backup that was used for the interrupted write')
+    commands.choices['recover'].add_argument('--to', required=True, choices=('new', 'old'),
+                                             help='new: finish the write, old: put the content of the backup back')
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     try:
         run(parse_args(argv))
+        return 0
     except Refuse as error:
         print(f'STOPPED: {error}.', file=sys.stderr)
-        return 1
     except KeyboardInterrupt:
         print('\nSTOPPED by you.', file=sys.stderr)
-        return 1
-    return 0
+    for name in unfinished():
+        print(f'A write with backup {name} was not finished. If this is that board, see "After a power cut"\n'
+              f'in the README and use: recover --backup {name}', file=sys.stderr)
+    return 1
 
 
 if __name__ == '__main__':

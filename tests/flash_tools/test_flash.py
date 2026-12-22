@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'flash'))
 import board as tool  # noqa: E402
 import layout  # noqa: E402
+from tests.flash_tools import fake_esptool  # noqa: E402
 
 FAKE = Path(__file__).with_name('fake_esptool.py')
 MIB = 1 << 20
@@ -73,6 +74,7 @@ class Lab(unittest.TestCase):
     """A temporary repository folder with a fake esptool, one simulated board and one build."""
 
     chip, size, boot = 'ESP32', 4 * MIB, 0x1000
+    own_process = False
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -89,6 +91,12 @@ class Lab(unittest.TestCase):
             patch = mock.patch.object(tool, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+        patches = [mock.patch.object(tool.time, 'sleep')]
+        if not self.own_process:
+            patches += [mock.patch.object(tool.Board, '_call', self.call_fake), mock.patch.object(tool, 'sync')]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
         self.addCleanup(os.umask, os.umask(0o022))
         self.chip_id = layout.CHIPS[self.chip].image_id
         self.size_code = 0x20 if self.size == 4 * MIB else 0x30
@@ -96,6 +104,18 @@ class Lab(unittest.TestCase):
         self.set_flash(self.old_flash())
         self.build = self.home / 'build'
         self.make_build()
+
+    def call_fake(self, args):
+        out = io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out):
+            try:
+                fake_esptool.main(list(args), self.home)
+            except SystemExit as stop:
+                code = stop.code
+        if isinstance(code, str):
+            raise AssertionError(code)
+        return subprocess.CompletedProcess(args, code, out.getvalue())
 
     def state(self, **changes):
         path = self.home / 'state.json'
@@ -180,6 +200,8 @@ class Lab(unittest.TestCase):
 
 
 class ReadOnlySteps(Lab):
+    own_process = True
+
     def test_inspect_only_reads(self):
         before = self.flash()
         code, text = self.run_tool('inspect')
@@ -316,7 +338,8 @@ class FlashSteps(Lab):
             data = (self.build / name).read_bytes()
             self.assertEqual(flash[offset:offset + len(data)], data)
         self.assertEqual(flash[0x9000:0x10000], original_flash[0x9000:0x10000])
-        self.assertEqual([c[10] for c in self.calls()][-3:], ['verify-flash', 'write-flash', 'verify-flash'])
+        self.assertEqual([c[10] for c in self.calls()][-4:], ['verify-flash', 'write-flash', 'write-flash',
+                                                              'verify-flash'])
         self.assertEqual([c[c.index('--after') + 1] for c in self.calls()], ['no-reset-stub'] * len(self.calls()))
 
         # The test firmware ran: it changed its settings and delivered one record.
@@ -379,25 +402,13 @@ class FlashSteps(Lab):
         self.refused('another board', 'restore', '--original', first, '--backup', second,
                      typed=f'RESTORE {self.chip}')
 
-    def test_interrupted_write_can_be_repeated(self):
-        name = self.backup()
-        old = self.flash()
-        self.state(stop_after_files=2)
-        code, text = self.run_tool(*self.flash_args(name), typed=f'FLASH {self.chip}')
-        self.assertEqual(code, 1)
-        self.assertIn('make a new backup', text)
-        self.assertEqual(self.flash()[0x9000:0x10000], old[0x9000:0x10000])
-        self.state(stop_after_files=None)
-        again = self.backup()
-        code, text = self.run_tool(*self.flash_args(again), typed=f'FLASH {self.chip}')
-        self.assertEqual(code, 0, text)
-
     def test_wrong_result_is_reported(self):
         name = self.backup()
         self.state(damage=0x9000)
         code, text = self.run_tool(*self.flash_args(name), typed=f'FLASH {self.chip}')
         self.assertEqual(code, 1)
-        self.assertIn('not as expected after writing', text)
+        self.assertIn('other areas changed since the backup, nothing more was written: nvs 0x009000-0x00f000', text)
+        self.assertEqual(len(self.writes()), 2)
 
     def test_builds_that_do_not_fit_the_board(self):
         name = self.backup()
@@ -422,6 +433,245 @@ class FlashSteps(Lab):
 
 
 class FlashStepsS3(FlashSteps):
+    chip, size, boot = 'ESP32-S3', 8 * MIB, 0x0
+
+
+class Recovery(Lab):
+    """Power cuts and unplugged cables while the tool writes."""
+
+    def setUp(self):
+        super().setUp()
+        self.outbox = outbox(record(b'a', 1, 5))
+        self.old = self.old_flash(NEW, x210000=self.outbox)
+        self.set_flash(self.old)
+        self.name = self.backup()
+        self.writes_new = tool.plan_from_build(self.build, layout.CHIPS[self.chip], self.size)[1]
+        self.new = layout.apply_writes(self.old, self.writes_new)
+        self.total = sum(len(w.data) for w in self.writes_new) // 4096 + 1
+
+    def cut(self, sector, how, unplug=True):
+        """Run flash, stop at this sector, and return the output. The board is then connected again."""
+        self.state(tear=[sector, how, unplug], sectors=0)
+        code, text = self.run_tool(*self.flash_args(self.name), typed=f'FLASH {self.chip}')
+        self.state(unplugged=False)
+        return code, text
+
+    def recover(self, to, typed=None):
+        return self.run_tool('recover', '--backup', self.name, '--to', to, '--port', 'x',
+                             typed=typed or f'RECOVER {self.chip}')
+
+    def assert_saved_data(self, flash):
+        self.assertEqual(flash[0x9000:0x10000], self.old[0x9000:0x10000])
+        self.assertEqual(flash[0x210000:], self.old[0x210000:])
+
+    def can_start(self, flash):
+        try:
+            layout.image_length(flash[0x10000:0x210000], layout.CHIPS[self.chip], 'app')
+        except layout.Refuse:
+            return False
+        return True
+
+    def test_every_sector_forward_and_back(self):
+        plan, damaged = self.backups / self.name / 'plan', 0
+        for sector in range(self.total):
+            for how in ('before', 'erasing', 'writing'):
+                with self.subTest(sector=sector, how=how):
+                    self.set_flash(self.old)
+                    code, text = self.cut(sector, how)
+                    self.assertEqual(code, 1, text)
+                    self.assertIn(f'recover --backup {self.name}', text)
+                    torn = self.flash()
+                    self.assert_saved_data(torn)
+                    self.assertEqual(self.can_start(torn), torn == self.old)
+                    try:
+                        layout.parse_table(torn[0x8000:0x9000], self.size)
+                    except layout.Refuse:
+                        damaged += 1
+                        self.assertIn('STOPPED: ', self.run_tool('inspect')[1])
+                    kept = self.home / 'plan'
+                    shutil.copytree(plan, kept)
+                    for to, expected in (('new', self.new), ('old', self.old)):
+                        self.set_flash(torn)
+                        if not plan.exists():
+                            shutil.copytree(kept, plan)
+                        code, text = self.recover(to)
+                        self.assertEqual(code, 0, text)
+                        self.assertEqual(self.flash(), expected)
+                        self.assertFalse(plan.exists())
+                    shutil.rmtree(kept)
+        self.assertEqual(damaged, 2)  # the table sector, half erased and half written
+
+    def test_recovery_can_be_interrupted_too(self):
+        for first, second in (('new', 'old'), ('old', 'new')):
+            for sector in range(self.total + 5):
+                with self.subTest(first=first, sector=sector):
+                    self.set_flash(self.old)
+                    self.cut(self.total - 2, 'writing')
+                    self.state(tear=[sector, 'writing', True], sectors=0)
+                    code, text = self.recover(first)
+                    self.state(unplugged=False, tear=None)
+                    self.assert_saved_data(self.flash())
+                    if code:
+                        self.assertFalse(self.can_start(self.flash()))
+                        code, text = self.recover(second)
+                        self.assertEqual(code, 0, text)
+                        self.assertEqual(self.flash(), self.new if second == 'new' else self.old)
+                    else:
+                        self.assertGreaterEqual(sector, self.total)
+
+    def test_loose_contact_is_repaired_in_the_same_command(self):
+        for sector in (0, 1, self.total - 2, self.total - 1):
+            self.set_flash(self.old)
+            code, text = self.cut(sector, 'writing', unplug=False)
+            self.assertEqual(code, 0, text)
+            self.assertIn('trying once more', text)
+            self.assertEqual(self.flash(), self.new)
+            self.assertFalse((self.backups / self.name / 'plan').exists())
+
+    def test_retry_needs_the_same_board(self):
+        self.cut(3, 'writing')
+        torn = self.flash()
+        self.state(mac=OTHER_MAC)
+        code, text = self.recover('new')
+        self.assertEqual((code, self.flash()), (1, torn))
+        self.assertIn('another board of the same type', text)
+        self.state(mac=MAC, words={'0x3ff5a018': 1 << 4}, flags=1)
+        code, text = self.recover('new')
+        self.assertEqual((code, self.flash()), (1, torn))
+        self.assertIn('secure boot', text)
+
+    def test_other_changes_stop_recovery(self):
+        table_sector = self.total - 2
+        for offset, label in ((0x9100, 'nvs'), (0xF800, 'phy_init'), (0x210100, 'kumi_outbox'),
+                              (self.size - 1, 'no partition')):
+            for sector, advice in ((table_sector, 'ask the maintainer'), (2, 'Make a new backup and use it')):
+                with self.subTest(label, sector=sector):
+                    self.set_flash(self.old)
+                    self.cut(sector, 'writing')
+                    changed = bytearray(self.flash())
+                    changed[offset] ^= 1
+                    self.set_flash(bytes(changed))
+                    for to in ('new', 'old'):
+                        code, text = self.recover(to)
+                        self.assertEqual((code, self.flash()), (1, bytes(changed)), text)
+                        self.assertIn(f'nothing more was written: {label} ', text)
+                        self.assertIn(advice, text)
+                    # Known before anybody is asked to type something.
+                    code, text = self.run_tool('recover', '--backup', self.name, '--to', 'new')
+                    self.assertIn('other areas changed', text)
+
+    def test_change_while_the_person_types(self):
+        self.cut(3, 'writing')
+        torn = bytearray(self.flash())
+        torn[0x9100] ^= 1
+
+        def confirm(_):
+            self.set_flash(bytes(torn))
+        with mock.patch.object(tool, 'confirm', confirm):
+            code, text = self.recover('new')
+        self.assertEqual((code, self.flash()), (1, bytes(torn)), text)
+
+    def test_settings_changed_by_a_firmware_use_a_new_backup(self):
+        """The advice of the refusal works: new backup, then flash. Old plans are then forgotten."""
+        self.cut(2, 'writing')
+        changed = bytearray(self.flash())
+        changed[0x9100] ^= 1
+        self.set_flash(bytes(changed))
+        self.assertEqual(self.recover('new')[0], 1)
+        code, text = self.run_tool(*self.flash_args(self.backup()), typed=f'FLASH {self.chip}')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.flash()[0x9000:0x10000], bytes(changed[0x9000:0x10000]))
+        self.assertEqual(tool.unfinished(), [])
+
+    def test_unfinished_plan_of_another_board_is_kept(self):
+        self.cut(3, 'writing')
+        self.set_flash(self.old)
+        self.state(mac=OTHER_MAC)
+        code, text = self.run_tool(*self.flash_args(self.backup()), typed=f'FLASH {self.chip}')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(tool.unfinished(), [self.name])
+
+    def test_unclear_comparison_is_refused(self):
+        good, bad = ('Verification %s (digest matched).\n' % word for word in ('successful', 'failed'))
+        for code, text in ((0, good), (0, good * 3), (2, good * 2), (0, good + bad), (2, ''), (0, '')):
+            board = mock.Mock(_connected=lambda args: mock.Mock(returncode=code, stdout=text))
+            with self.subTest(code=code, text=text), self.assertRaises(layout.Refuse):
+                tool.Board.compare(board, [(0, 'a'), (4096, 'b')])
+
+    def test_complete_write_is_recognized(self):
+        """The cable failed after the last sector, so the new firmware started and saved settings."""
+        self.cut(3, 'writing')
+        flash = bytearray(self.new)
+        flash[0x9100] ^= 1
+        self.set_flash(bytes(flash))
+        count = len(self.writes())
+        code, text = self.recover('new')
+        self.assertEqual((code, len(self.writes()), self.flash()), (0, count, bytes(flash)), text)
+        self.assertIn('complete already', text)
+
+    def test_recovery_needs_a_person_and_a_good_plan(self):
+        code, text = self.recover('new')
+        self.assertIn('no unfinished write', text)
+        self.cut(3, 'writing')
+        torn, plan = self.flash(), self.backups / self.name / 'plan'
+        for path in (plan, *plan.iterdir()):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path == plan else 0o600)
+        self.assertIn('was not typed', self.recover('new', typed='yes')[1])
+        info = json.loads((plan / 'plan.json').read_text())
+
+        def damage(reason, **changes):
+            (plan / 'plan.json').write_text(json.dumps({**info, **changes}))
+            code, text = self.recover('new')
+            self.assertEqual((code, self.flash()), (1, torn), text)
+            self.assertIn(reason, text)
+        damage('belongs to another backup', backup_sha256='0' * 64)
+        damage('damaged', writes=info['writes'][:2])
+        # A plan that was changed to write over saved settings, with a correct hash.
+        app = (plan / '2.bin').read_bytes()
+        damage('not safe', writes=[*info['writes'][:2], {**info['writes'][2], 'offset': 0x9000}])
+        (plan / '2.bin').write_bytes(app[:-1] + b'x')
+        damage('damaged')
+        (plan / '2.bin').write_bytes(app)
+        damage('damaged', writes=[{}] * 3)
+        (plan / 'plan.json').write_text('x')
+        self.assertIn('damaged', self.recover('new')[1])
+
+    def test_plan_is_stored_before_the_first_write(self):
+        seen, plan = [], self.backups / self.name / 'plan'
+        tool.sync.reset_mock()
+
+        def write(board, files):
+            seen.append(tool.unfinished())
+            synced = [call.args[0] for call in tool.sync.call_args_list]
+            self.assertEqual(synced[:4] + synced[5:6], [synced[4] / f for f in ('0.bin', '1.bin', '2.bin', 'plan.json')]
+                             + [plan.parent])
+            raise KeyboardInterrupt
+        with mock.patch.object(tool.Board, 'write', write):
+            code, text = self.run_tool(*self.flash_args(self.name), typed=f'FLASH {self.chip}')
+        self.assertEqual((code, seen), (1, [[self.name]]))
+        self.assertIn(f'recover --backup {self.name}', text)
+        # Nothing was written, so the same backup still works and replaces the stored plan.
+        code, text = self.run_tool(*self.flash_args(self.name), typed=f'FLASH {self.chip}')
+        self.assertEqual(code, 0, text)
+
+    def test_interrupted_restore(self):
+        self.set_flash(self.old_flash())
+        first = self.backup()
+        original = self.flash()
+        code, text = self.run_tool(*self.flash_args(first), typed=f'FLASH {self.chip}')
+        self.assertEqual(code, 0, text)
+        self.name = self.backup()
+        self.state(tear=[self.total + 9, 'erasing', True], sectors=0)
+        code, text = self.run_tool('restore', '--original', first, '--backup', self.name,
+                                   typed=f'RESTORE {self.chip}')
+        self.assertEqual(code, 1, text)
+        self.state(unplugged=False)
+        code, text = self.recover('new')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.flash(), original)
+
+
+class RecoveryS3(Recovery):
     chip, size, boot = 'ESP32-S3', 8 * MIB, 0x0
 
 

@@ -12,6 +12,7 @@ installs. Only a person runs it. Agents and CI use the tests in `tests/flash_too
 | `compare` | No. Works without a board |
 | `flash` | **Yes.** Writes bootloader, partition table and app after all checks |
 | `restore` | **Yes.** Writes the original bootloader, partition table and app back |
+| `recover` | **Yes.** Repairs the board after an interrupted `flash` or `restore` |
 
 No step erases the whole flash or the saved settings (NVS), and there is no option to do so.
 The firmware on the board is stopped during the steps. Unplug the board and plug it in again to start it.
@@ -76,15 +77,43 @@ Check this with the maintainer before you type the confirmation.
 `STOPPED` always comes with a reason. Do not look for a way around it. Send the message to the maintainer.
 
 - **The board changed after this backup:** the old firmware ran in between and saved something. Run `backup`
-  again and use the new name. Keep the first backup.
-- **The write may not be complete:** leave the board connected, make a new backup, and run `flash` again with
-  the new name.
+  again and use the new name. Keep the first backup. If a write was interrupted before, read the next part first.
+- **A write was not finished:** read the next part.
 - **A read failed:** try another cable or USB port.
 - **The outbox holds unsent records, but the new layout moves, changes or removes it:** use a build with the
   same outbox place, or let the board deliver the records first. The tool never deletes them.
 - **The outbox has data this tool cannot read:** it may hold unsent records. Ask the maintainer.
 
 `--baud 460800` makes the backup about four times faster. Use the default if you get errors.
+
+## After a power cut or an unplugged cable
+
+If this happens while `flash` or `restore` writes, the board usually does not start. This is expected, and it
+can be repaired. Do not delete any backup.
+
+1. Connect the board again, and only this board. Check the port name again with `ls /dev/cu.*`.
+2. Use the backup name from the interrupted command. The tool also prints it when it stops.
+
+   ```sh
+   # Finish the write
+   python3 tools/flash/board.py recover --backup BACKUP --to new --port PORT
+
+   # Or put back what was there before the write
+   python3 tools/flash/board.py recover --backup BACKUP --to old --port PORT
+   ```
+
+3. Read the output and type the confirmation. If this is interrupted too, run it again.
+4. When it says `Done`, unplug the board and plug it in again.
+
+After a short loose contact the tool tries once more by itself. You only need these steps if it says `STOPPED`.
+
+`recover` works only if everything outside the written areas is still equal to the backup. Then saved settings
+and the outbox are certainly untouched. If something else changed, it stops, writes nothing and says which area:
+
+- **"Make a new backup":** a firmware ran in between and saved something, which is normal. Run `backup`, then
+  run `flash`, or `restore` with your first backup, using the new name. Settings stay as they are now.
+- **"Ask the maintainer":** the partition table is damaged and other data changed. The tool cannot know what is
+  safe to write. Keep all backups.
 
 ## Go back to the original firmware
 
@@ -127,6 +156,17 @@ compared with the public 5.4.0 source and is the same for the files below. The t
 - **The bootloader is at 0x1000 on ESP32** (`targets/esp32.py:98`) **and at 0x0 on ESP32-S3**
   (`targets/esp32s3.py:39`).
 - `keep` for flash mode, speed and size leaves the bootloader file unchanged (`cmds.py:742`).
+
+- **Files are written in the given order** (`cmds.py:1277`, `cmds.py:1555`, `cmds.py:1601`). The tool erases the
+  first app sector first and writes it last, after the rest of the app, the bootloader and the table. An
+  interrupted app is therefore never valid, so no half-written firmware can start and change NVS. There is only
+  one app place, so no order can keep the old app working. An old layout with a second (OTA) app can still start
+  that one. Then the comparison in `recover` notices the change.
+- After a lost connection esptool itself reconnects and writes the current file once more (`cmds.py:1774-1863`).
+
+Before the first write, the plan with its exact areas, hashes and bytes is stored in the backup folder (`plan`,
+flushed to disk). `recover` checks it with the same rules as `flash`. The plan is removed after the whole chip was
+proven correct.
 
 `flash` compares the MD5 of the whole chip with the backup right before writing, and with the expected result
 right after. This proves that nothing outside the listed ranges changed until the new firmware starts.

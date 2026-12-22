@@ -2,14 +2,14 @@
 """Stand-in for esptool 5.4.0 with a simulated board in state.json and flash.img beside it.
 
 It prints the lines that tools/flash/board.py reads, in the wording of esptool 5.4.0, and refuses
-any option or command that the tool is not expected to use. It never opens a serial port.
+any option or command that the tool is not expected to use. It never opens a serial port. The tests also
+call main() directly, which is faster than a new process.
 """
-import hashlib
 import json
 from pathlib import Path
 import sys
 
-HERE = Path(__file__).resolve().parent
+SECTOR = 4096
 
 
 def fail(message):
@@ -17,28 +17,65 @@ def fail(message):
     sys.exit(2)
 
 
-def main():
-    args, state = sys.argv[1:], json.loads((HERE / 'state.json').read_text())
+def write(flash, pairs, state, home):
+    """Write files in the given order, sector by sector, and stop where state['tear'] says.
+
+    tear = [number of the sector over all write commands, 'before' | 'erasing' | 'writing', unplug]
+    """
+    if len({int(p, 0) for p in pairs[::2]}) != len(pairs) // 2:
+        sys.exit('overlapping files')
+    for name, path in zip(pairs[::2], pairs[1::2]):
+        start, data = int(name, 0), Path(path).read_bytes()
+        end = -(-(start + len(data)) // SECTOR) * SECTOR
+        data = data.ljust(end - start, b'\xff')
+        for pos in range(start, end, SECTOR):
+            tear = state.get('tear')
+            if tear and tear[0] == state.get('sectors', 0):
+                if tear[1] == 'erasing':
+                    flash[pos:pos + SECTOR // 2] = b'\xff' * (SECTOR // 2)
+                if tear[1] == 'writing':  # esptool erases up to 64 KiB ahead
+                    ahead = min(end, (pos // 0x10000 + 1) * 0x10000)
+                    flash[pos:ahead] = b'\xff' * (ahead - pos)
+                    flash[pos:pos + 100] = data[pos - start:pos - start + 100]
+                state.update(tear=None, unplugged=tear[2])
+                save(flash, state, home)
+                fail('The chip stopped responding.')
+            state['sectors'] = state.get('sectors', 0) + 1
+            flash[pos:pos + SECTOR] = data[pos - start:pos - start + SECTOR]
+    if 'damage' in state:
+        flash[state.pop('damage')] ^= 1
+    save(flash, state, home)
+
+
+def save(flash, state, home):
+    (home / 'flash.img').write_bytes(flash)
+    (home / 'state.json').write_text(json.dumps(state))
+
+
+def main(args, home):
+    state = json.loads((home / 'state.json').read_text())
     if args == ['version']:
         print(f'esptool v{state["version"]}\n{state["version"]}')
         return
-    with open(HERE / 'calls.jsonl', 'a') as log:
+    with open(home / 'calls.jsonl', 'a') as log:
         log.write(json.dumps(args) + '\n')
     options = {}
     while args[0] in ('--chip', '--port', '--baud', '--before', '--after'):
         options[args[0]] = args[1]
         args = args[2:]
     command, args = args[0], args[1:]
+    if state.get('unplugged'):
+        fail('Could not open the port, the port is busy or does not exist.')
     if options['--after'] != 'no-reset-stub' or options['--before'] != 'default-reset':
         sys.exit('unexpected reset option')
     # Each step can be given a change that happens on the board just before it.
     event = state.get('events', {}).get(command)
     if event:
         state.update(event.get('state', {}))
-        flash = bytearray((HERE / 'flash.img').read_bytes())
+        flash = bytearray((home / 'flash.img').read_bytes())
         for offset, value in event.get('flash', {}).items():
             flash[int(offset)] = value
-        (HERE / 'flash.img').write_bytes(flash)
+        (home / 'flash.img').write_bytes(flash)
     print(f'esptool v{state["version"]}')
     wanted = options['--chip']
     if wanted not in ('auto', state['chip'].lower().replace('-', '')):
@@ -50,7 +87,7 @@ def main():
     print(f'Chip type:          {state["chip"]} (revision v0.2)\nMAC:                {state["mac"]}\n')
     if command in state.get('fail', []):
         fail(f'Lost board {state["mac"]} while running {command}.')
-    flash = bytearray((HERE / 'flash.img').read_bytes())
+    flash = bytearray((home / 'flash.img').read_bytes())
 
     if command == 'flash-id' and not args:
         print(f'Detected flash size: {state["size"]}')
@@ -67,29 +104,23 @@ def main():
         start, size = int(args[1], 0), int(args[2], 0)
         with open(args[3], 'wb') as out:
             out.write(bytes(flash[start:start + size])[:state.get('read_limit')])
-    elif command == 'verify-flash' and args[0] == '0x0' and len(args) == 2:
-        data = Path(args[1]).read_bytes()
-        if hashlib.md5(data).digest() != hashlib.md5(flash[:len(data)]).digest():
-            print('Verification failed (digest mismatch).')
+    elif command == 'verify-flash' and args and len(args) % 2 == 0:
+        same = True
+        for start, path in zip(args[::2], args[1::2]):
+            data = Path(path).read_bytes()
+            if data == flash[int(start, 0):int(start, 0) + len(data)]:
+                print('Verification successful (digest matched).')
+            else:
+                same = False
+                print('Verification failed (digest mismatch).')
+        if not same:
             fail('Verification failed.')
-        print('Verification successful (digest matched).')
     elif command == 'write-flash' and args[:7] == ['--no-progress', '--flash-mode', 'keep', '--flash-freq', 'keep',
                                                    '--flash-size', 'keep']:
-        pairs = args[7:]
-        for number in range(0, len(pairs), 2):
-            if number // 2 == state.get('stop_after_files'):
-                fail('The chip stopped responding.')
-            start, data = int(pairs[number], 0), Path(pairs[number + 1]).read_bytes()
-            end = -(-(start + len(data)) // 4096) * 4096
-            flash[start // 4096 * 4096:end] = b'\xff' * (end - start // 4096 * 4096)
-            flash[start:start + len(data)] = data
-            (HERE / 'flash.img').write_bytes(flash)
-        if 'damage' in state:
-            flash[state['damage']] ^= 1
-            (HERE / 'flash.img').write_bytes(flash)
+        write(flash, args[7:], state, home)
     else:
         sys.exit(f'unexpected command {command} {args}')
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:], Path(__file__).resolve().parent)
