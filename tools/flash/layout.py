@@ -143,6 +143,15 @@ def image_length(data, chip, what):
     return end + 32
 
 
+def check_revision(image, revision, what):
+    """Refuse an image that the bootloader, or the chip, would not start on this chip revision."""
+    old, lowest, highest = struct.unpack_from('<BHH', image, 14)
+    if not lowest and old:  # images from before ESP-IDF 4.4 only have a major revision
+        lowest = old * 100
+    if not lowest <= revision <= (highest or 0xFFFF):
+        raise Refuse(f'the {what} does not run on this chip revision, v{revision // 100}.{revision % 100}')
+
+
 def boot_app(table, flash):
     """The app partition the ESP-IDF bootloader would start (bootloader_utility.c:375)."""
     factory = next((p for p in table if (p.type, p.subtype) == (APP, 0)), None)

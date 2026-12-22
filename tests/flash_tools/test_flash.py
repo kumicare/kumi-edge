@@ -40,10 +40,10 @@ def table_bytes(entries):
     return raw.ljust(0xC00, b'\xff')
 
 
-def app_image(chip_id, size_code=0x20, fill=b'app', length=9000):
+def app_image(chip_id, size_code=0x20, fill=b'app', length=9000, revisions=(0, 0, 0)):
     body = (fill * length)[:length & ~3]
     data = struct.pack('<BBBBI', 0xE9, 1, 2, size_code, 0x40080000) + bytes(4) + struct.pack('<H', chip_id)
-    data += bytes(9) + b'\x01' + struct.pack('<II', 0x3F400020, len(body)) + body
+    data += struct.pack('<BHH', *revisions) + bytes(4) + b'\x01' + struct.pack('<II', 0x3F400020, len(body)) + body
     checksum = 0xEF
     for byte in body:
         checksum ^= byte
@@ -409,6 +409,28 @@ class FlashSteps(Lab):
         self.assertEqual(code, 1)
         self.assertIn('other areas changed since the backup, nothing more was written: nvs 0x009000-0x00f000', text)
         self.assertEqual(len(self.writes()), 2)
+
+    def test_chip_revision_is_checked_before_any_write(self):
+        name = self.backup()
+        for file, what in (('bootloader.bin', 'bootloader'), ('firmware.bin', 'app')):
+            for revisions, good, bad in (((0, 301, 0xFFFF), 'v3.1', 'v3.0'), ((0, 0, 199), 'v1.99', 'v2.0'),
+                                         ((3, 0, 0), 'v3.0', 'v2.99'), ((3, 0, 0xFFFF), 'v3.0', 'v2.99')):
+                with self.subTest(what, revisions=revisions):
+                    self.make_build()
+                    (self.build / file).write_bytes(app_image(self.chip_id, self.size_code, revisions=revisions))
+                    before = self.flash()
+                    self.state(revision=bad)
+                    code, text = self.run_tool(*self.flash_args(name), typed=f'FLASH {self.chip}')
+                    self.assertEqual((code, self.flash()), (1, before), text)
+                    self.assertIn(f'the {what} does not run on this chip revision, {bad}', text)
+                    self.assertEqual(self.writes(), [])
+                    self.state(revision=good)
+                    code, text = self.run_tool(*self.flash_args(name), typed='no')
+                    self.assertIn('the confirmation was not typed', text)
+        self.state(revision='unknown')
+        code, text = self.run_tool('inspect')
+        self.assertEqual(code, 1)
+        self.assertIn('the chip revision could not be read', text)
 
     def test_builds_that_do_not_fit_the_board(self):
         name = self.backup()

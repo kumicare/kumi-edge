@@ -17,7 +17,7 @@ import tempfile
 import time
 
 from layout import (CHIPS, FIRST_PARTITION, FLASH_SIZE_CODE, SECTOR, TABLE_OFFSET, Refuse, Write, apply_writes,
-                    boot_app, check_plan, image_length, pad, parse_table, span)
+                    boot_app, check_plan, check_revision, image_length, pad, parse_table, span)
 
 REPO = Path(__file__).resolve().parents[2]
 BACKUPS = REPO / '.local' / 'board-backups'
@@ -92,7 +92,7 @@ class Board:
 
     def __init__(self, esptool, port, baud):
         self.esptool, self.port, self.baud = esptool, port, baud
-        self.chip = self.mac = self.size = None
+        self.chip = self.mac = self.size = self.revision = None
         # Settings from the environment or an esptool.cfg could change resets or options.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith('ESPTOOL')}
         self.env.update(NO_COLOR='1', TERM='dumb', COLUMNS='1000', ESPTOOL_CFGFILE=str(BACKUPS / 'esptool.cfg'))
@@ -127,6 +127,9 @@ class Board:
                 raise Refuse('another board was connected in the meantime')
         elif result.returncode == 0:
             raise Refuse('esptool gave an answer this tool does not understand')
+        revision = re.search(r'^Chip type: .*\(revision v(\d+)\.(\d+)\)$', text, re.M)
+        if revision:
+            self.revision = int(revision[1]) * 100 + int(revision[2])
         return result
 
     def read(self, command, *args):
@@ -161,6 +164,8 @@ class Board:
             raise Refuse('flash encryption is or was on, this board cannot be used with this tool')
         if secure:
             raise Refuse('secure boot is on, this board cannot be used with this tool')
+        if self.revision is None:
+            raise Refuse('the chip revision could not be read')
 
     def _word(self, address):
         found = re.search(rf'^{address:#010x} = (0x[0-9a-f]{{8}})$', self.read('read-mem', hex(address)), re.M)
@@ -464,6 +469,13 @@ def write_steps(writes):
     return steps
 
 
+def check_revisions(board, writes):
+    """Before the first write: esptool only checks this after the old app was made unusable."""
+    boot, _, app = writes
+    check_revision(boot.data, board.revision, 'bootloader')
+    check_revision(app.data, board.revision, 'app')
+
+
 def carry_out(board, backup, writes):
     """Write, prove the whole flash, and try once more by itself if the connection failed."""
     with work_folder() as work:
@@ -496,6 +508,7 @@ def write_board(board, backup, table, writes, action):
     need_space(3 * backup.size)
     board.inspect()
     backup.check_board(board)
+    check_revisions(board, writes)
     confirm(f'{action} {backup.chip.name}')
     print('Checking the board again.')
     board.inspect()
@@ -513,6 +526,7 @@ def recover(board, backup, new):
     need_space(3 * backup.size)
     board.inspect()
     backup.check_board(board)
+    check_revisions(board, writes)
     with work_folder() as work:
         files = []
         for number, w in enumerate(writes):

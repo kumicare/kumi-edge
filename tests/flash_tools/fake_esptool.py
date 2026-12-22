@@ -84,7 +84,7 @@ def main(args, home):
     if state.get('flags', 0) & 4:
         print(f'Chip type:          {state["chip"]} in Secure Download Mode')
         fail(f"The '{command}' command is not available in Secure Download Mode.")
-    print(f'Chip type:          {state["chip"]} (revision v0.2)\nMAC:                {state["mac"]}\n')
+    print(f'Chip type:          {state["chip"]} (revision {state.get("revision", "v0.2")})\nMAC:                {state["mac"]}\n')
     if command in state.get('fail', []):
         fail(f'Lost board {state["mac"]} while running {command}.')
     flash = bytearray((home / 'flash.img').read_bytes())
