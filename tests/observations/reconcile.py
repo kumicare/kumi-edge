@@ -192,8 +192,8 @@ def reconcile(observations):
 def _order_frames(frames):
     if not frames:
         return [], None
-    if all(_frame_time(frame) is not None for frame in frames):
-        return _order_synced_frames(frames), None
+    if all(_frame_times(frame) is not None for frame in frames):
+        return _order_synced_frames(frames)
 
     by_counter = sorted(frames, key=lambda item: item["sensorExtendedCounter"])
     for previous, frame in zip(by_counter, by_counter[1:]):
@@ -203,36 +203,90 @@ def _order_frames(frames):
 
 
 def _order_synced_frames(frames):
-    timed = sorted(
-        frames,
-        key=lambda item: (_frame_time(item), item["sensorExtendedCounter"]),
-    )
-    epochs = [[timed[0]]]
-    max_seen = timed[0]["sensorExtendedCounter"]
-    for frame in timed[1:]:
-        counter = frame["sensorExtendedCounter"]
-        if max_seen - counter >= RESET_GAP:
-            epochs.append([frame])
-            max_seen = counter
-            continue
-        epochs[-1].append(frame)
-        if counter > max_seen:
-            max_seen = counter
+    by_counter = sorted(frames, key=lambda item: item["sensorExtendedCounter"])
+    clusters = [[by_counter[0]]]
+    for frame in by_counter[1:]:
+        previous = clusters[-1][-1]["sensorExtendedCounter"]
+        if frame["sensorExtendedCounter"] - previous >= RESET_GAP:
+            clusters.append([frame])
+        else:
+            clusters[-1].append(frame)
 
+    if len(clusters) == 1:
+        return [dict(frame, epoch=0) for frame in clusters[0]], None
+    if len(clusters) > 2:
+        return [], {"reason": "MULTIPLE_COUNTER_CLUSTERS"}
+
+    low, high = clusters
+    decision, before, after = _split_low_cluster(low, high)
+    if decision == "AMBIGUOUS":
+        return [], {"reason": "OVERLAPPING_RECEPTION_INTERVALS"}
+    if decision == "OLDER_LOW":
+        ordered = [dict(frame, epoch=0) for frame in low + high]
+        return ordered, None
+
+    epochs = [
+        sorted(before + high, key=lambda item: item["sensorExtendedCounter"]),
+        sorted(after, key=lambda item: item["sensorExtendedCounter"]),
+    ]
     ordered = []
     for epoch_index, epoch in enumerate(epochs):
-        for frame in sorted(epoch, key=lambda item: item["sensorExtendedCounter"]):
+        for frame in epoch:
             ordered.append(dict(frame, epoch=epoch_index))
-    return ordered
+    return ordered, None
 
 
-def _frame_time(frame):
+def _split_low_cluster(low, high):
+    high_times = _cluster_times(high)
+    if high_times is None:
+        return "AMBIGUOUS", [], []
+    high_min, high_max = min(high_times), max(high_times)
+    before, after = [], []
+    for frame in low:
+        times = _frame_times(frame)
+        if times is None:
+            return "AMBIGUOUS", [], []
+        if any(high_min <= stamp <= high_max for stamp in times):
+            return "AMBIGUOUS", [], []
+        if all(stamp < high_min for stamp in times):
+            before.append(frame)
+        elif all(stamp > high_max for stamp in times):
+            after.append(frame)
+        else:
+            return "AMBIGUOUS", [], []
+    if before and after:
+        return "RESET", before, after
+    if before:
+        return "OLDER_LOW", before, after
+    if after:
+        return "RESET", before, after
+    return "AMBIGUOUS", [], []
+
+
+def _cluster_times(cluster):
+    times = []
+    for frame in cluster:
+        frame_times = _frame_times(frame)
+        if frame_times is None:
+            return None
+        times.extend(frame_times)
+    return times
+
+
+def _frame_times(frame):
     times = []
     for observation in frame["observations"]:
         stamp = _synced_time(observation)
         if stamp is None:
             return None
         times.append(stamp)
+    return times
+
+
+def _frame_time(frame):
+    times = _frame_times(frame)
+    if not times:
+        return None
     return min(times)
 
 

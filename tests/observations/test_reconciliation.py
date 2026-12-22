@@ -1,4 +1,5 @@
 import copy
+from itertools import permutations
 import unittest
 
 try:
@@ -220,6 +221,62 @@ class ReconciliationFixtures(unittest.TestCase):
                 "front-door:1:OPEN:5": ["gateway-b"],
             },
         )
+
+    def test_overlapping_reception_intervals_are_ambiguous(self):
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        check = observation_validator()
+        open_a = copy.deepcopy(late["observations"][0])
+        closed_b = copy.deepcopy(late["observations"][1])
+        open_a["observedAt"] = "2026-01-01T00:07:10Z"
+        open_a["frameEvidence"]["sensorExtendedCounter"] = 280
+        open_a["frameEvidence"]["sensorFrameCounter"] = 24
+        closed_b["observedAt"] = "2026-01-01T00:07:10.100Z"
+        open_b = copy.deepcopy(open_a)
+        open_b["observationId"] = "00000000-0000-4000-8000-00000000b071"
+        open_b["gatewayId"] = "gateway-b"
+        open_b["bootId"] = closed_b["bootId"]
+        open_b["sequence"] = 9
+        open_b["observedAt"] = "2026-01-01T00:07:10.200Z"
+        open_b["rssi"] = -70
+        records = [open_a, closed_b, open_b]
+        for observation in records:
+            check.validate(observation)
+        for arrival in permutations(records):
+            with self.subTest(arrival=[item["observationId"] for item in arrival]):
+                result = reconcile(list(arrival))
+                self.assertEqual(result["status"], "AMBIGUOUS")
+                self.assertIsNone(result["currentState"])
+                self.assertEqual(result["logicalTransitionCount"], 0)
+
+    def test_tied_reception_times_are_ambiguous(self):
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        open_obs = copy.deepcopy(late["observations"][0])
+        closed_obs = copy.deepcopy(late["observations"][1])
+        open_obs["frameEvidence"]["sensorExtendedCounter"] = 280
+        open_obs["frameEvidence"]["sensorFrameCounter"] = 24
+        closed_obs["observedAt"] = open_obs["observedAt"]
+        for arrival in permutations([open_obs, closed_obs]):
+            with self.subTest(arrival=[item["observationId"] for item in arrival]):
+                result = reconcile(list(arrival))
+                self.assertEqual(result["status"], "AMBIGUOUS")
+                self.assertIsNone(result["currentState"])
+                self.assertEqual(result["logicalTransitionCount"], 0)
+
+    def test_strictly_separated_reset_and_delayed_replay_still_hold(self):
+        reset = next(item for _, item in iter_fixtures() if item["name"] == "reset-wrap")
+        late = next(item for _, item in iter_fixtures() if item["name"] == "late-replay")
+        reset_result = reconcile(reset["observations"])
+        self.assertEqual(reset_result["status"], "OK")
+        self.assertEqual(reset_result["currentState"], "OPEN")
+        delayed_open = copy.deepcopy(late["observations"][0])
+        delayed_closed = copy.deepcopy(late["observations"][1])
+        delayed_open["frameEvidence"]["sensorExtendedCounter"] = 280
+        delayed_open["frameEvidence"]["sensorFrameCounter"] = 24
+        for arrival in permutations([delayed_open, delayed_closed]):
+            result = reconcile(list(arrival))
+            self.assertEqual(result["status"], "OK")
+            self.assertEqual(result["currentState"], "OPEN")
+            self.assertEqual(result["transitionTypes"], ["CLOSED", "OPEN"])
 
 
 if __name__ == "__main__":
