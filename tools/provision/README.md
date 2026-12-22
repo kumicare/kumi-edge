@@ -52,7 +52,8 @@ Each key is set either once for both boards, or per board with `BOARD_A_` or
 both modes. PEM paths are absolute or relative to the settings file.
 
 The settings file and the PEM files are refused if they belong to another user, if
-group or others have any access, or if Git tracks them. macOS access control lists
+group or others have any access, or if Git tracks them. The Git check runs before
+and after opening, and a file replaced in between is refused. macOS access control lists
 are not checked.
 
 ## Protocol for the main app (#11)
@@ -63,9 +64,15 @@ may appear between them. The command ignores every other line.
 | Line | When |
 | --- | --- |
 | `kumi-prov ready version=1 target=esp32` | every second while the app accepts settings |
-| `kumi-prov result profile=ok store=ok` | after `save_profile()`; the text is `format_report()` |
-| `kumi-prov result request=bad_checksum` | for each `RequestEvent` except `None` and `Ready`; the text is `to_string(event)` |
-| `kumi-prov result request=outbox_pending` | instead of saving, while the outbox holds records |
+| `kumi-prov result crc=0a1b2c3d profile=ok store=ok` | after `save_profile()`; the text after `crc` is `format_report()` |
+| `kumi-prov result crc=0a1b2c3d refused=outbox_pending` | instead of saving, while the outbox holds records |
+| `kumi-prov error bad_checksum` | for each `RequestEvent` except `None` and `Ready`; the text is `to_string(event)` |
+
+`crc` is the CRC-32 field of the request being answered: bytes 7 to 10 of the image
+as eight lowercase hexadecimal digits. Copy it before `save_profile()`, which wipes
+the buffer. The command ignores a result with another `crc`, because a USB adapter
+can deliver the answer to an earlier request late. An `error` line has no `crc`, as
+no complete request was read, so the command treats the outcome as not confirmed.
 
 Rules:
 
@@ -74,7 +81,7 @@ Rules:
 2. Start each line with a line break and write it in one call, so that a half
    printed log line cannot hide it.
 3. Announce only after `RequestParser::kIdleTimeoutMs` without input. Otherwise the
-   command could take the end of an interrupted request for its own result.
+   command could send while the parser is still inside an interrupted request.
 4. Read raw bytes with `uart_read_bytes()`, not through stdin, which can convert
    line endings. Give the UART driver a receive buffer and keep reading during a
    request. The largest one is 6894 bytes, sent without pauses at 115200 baud.
@@ -83,7 +90,8 @@ Rules:
    command would see the announcement but nobody would read the request.
 6. After `profile=ok`, wait until the line has left the UART, then restart. After
    any other result call `reset()` on the parser and keep announcing.
-7. Never print received bytes.
+7. Never print received bytes. Write `crc` only in the result line: it depends on
+   the secrets.
 
 The command waits 20 s for the announcement and 15 s for the result. It sends the
 request once and does not repeat it. A board that already has settings must offer a

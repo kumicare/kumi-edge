@@ -63,6 +63,7 @@ class FakePort:
 
     def __init__(self, *before, after=()):
         self.script, self.after, self.written, self.now = list(before), list(after), b"", 0.0
+        self.flushed = 0
 
     def read(self, _size):
         self.now += 0.2
@@ -73,7 +74,10 @@ class FakePort:
 
     def write(self, data):
         self.written += data
-        self.script = self.after
+        self.script = self.script + self.after
+
+    def reset_input_buffer(self):
+        self.flushed += 1
 
 
 class ProvisionTests(unittest.TestCase):
@@ -161,7 +165,7 @@ class ProvisionTests(unittest.TestCase):
     def install(self, port, target=b"esp32"):
         """Returns None or the Problem."""
         try:
-            provision.install(port, b"IMAGE", target, clock=lambda: port.now)
+            provision.install(port, self.IMAGE, target, clock=lambda: port.now)
         except provision.Problem as problem:
             return problem
         return None
@@ -214,8 +218,6 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(list(provision.FIELDS), names("Field"))
         self.assertEqual(list(provision.PROFILE_WORDS), names("ProfileStatus"))
         self.assertEqual(list(provision.STORE_WORDS), names("StoreStatus"))
-        self.assertEqual({*provision.REQUEST_WORDS} - {"outbox_pending"},
-                         {*names("RequestEvent")} - {"none", "ready"})
 
     # Fields
 
@@ -379,6 +381,65 @@ class ProvisionTests(unittest.TestCase):
         self.write(self.dir / ".git" / "index", b"broken index")
         self.assert_refused(reason, write=False)
 
+    def test_files_changed_during_the_check_are_refused(self):
+        self.write_all()
+        repo = self.dir / "repo"
+        repo.mkdir()
+        self.write(repo / "board.env", b"MODE=capture_only\n")
+        subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "add", "-f", "board.env"], check=True)
+        private = self.dir / "private"
+        private.mkdir()
+        target = private / "board.env"
+        real_open = os.open
+
+        def link():
+            target.unlink()
+            target.symlink_to(repo / "board.env")
+
+        def replace():
+            self.write(self.dir / "new", b"MODE=lab_network\n")
+            os.replace(self.dir / "new", target)
+
+        def link_parent():
+            private.rename(self.dir / "moved")
+            private.symlink_to(self.dir / "moved")
+
+        def untrack():
+            subprocess.run(["git", "-C", str(repo), "rm", "--cached", "board.env"], check=True,
+                           capture_output=True)
+
+        def refused(path, reason, before=None, after=None):
+            def swapping_open(name, *args, **kwargs):
+                if Path(name) != path:
+                    return real_open(name, *args, **kwargs)
+                if before:
+                    before()
+                fd = real_open(name, *args, **kwargs)
+                if after:
+                    after()
+                return fd
+
+            with mock.patch.object(provision.os, "open", swapping_open), \
+                    self.assertRaises(provision.Problem) as caught:
+                provision.read_private(path, 100)
+            self.assertEqual(caught.exception.lines, (reason,))
+
+        self.write(target, b"MODE=capture_only\n")
+        refused(target, "file cannot be opened", before=link)
+        target.unlink()
+        self.write(target, b"MODE=capture_only\n")
+        refused(target, "file was replaced during the check", after=replace)
+        refused(target, "file was replaced during the check", before=link_parent)
+        refused(repo / "board.env", "file is tracked by Git", after=untrack)
+        private.unlink()
+        private.mkdir()
+        self.write(target, b"MODE=capture_only\n")
+        # Tracked only after the first check.
+        subprocess.run(["git", "-C", str(private), "init"], check=True, capture_output=True)
+        refused(target, "file is tracked by Git", after=lambda: subprocess.run(
+            ["git", "-C", str(private), "add", "-f", "board.env"], check=True))
+
     def test_example_lists_every_key_and_cannot_be_installed(self):
         text = EXAMPLE.read_bytes()
         config = provision.parse_config(text)
@@ -436,14 +497,42 @@ class ProvisionTests(unittest.TestCase):
 
     # Exchange with a fake port
 
+    IMAGE = b"\xa5KCF\x01\x00\x02\x0a\x1b\x2c\x3dxx"
+    RESULT = b"\r\nkumi-prov result crc=0a1b2c3d "
     READY = b"\r\nkumi-prov ready version=1 target=esp32\r\n"
 
     def test_sends_once_after_the_announcement(self):
         port = FakePort(b"boot log \xff\xfe\r\n", b"noise" * 300, self.READY[:20], self.READY[20:],
                         after=[self.READY, b"I (1) log\r\n\r\nkumi-prov res",
-                               b"ult profile=ok store=ok\r\n"])
+                               b"ult crc=0a1b2c3d profile=ok store=ok\r\n"])
         self.assertIsNone(self.install(port))
-        self.assertEqual(port.written, b"IMAGE")
+        self.assertEqual((port.written, port.flushed), (self.IMAGE, 1))
+
+    def test_an_older_result_confirms_nothing(self):
+        good, other = (b"profile=ok store=ok\r\n",
+                       b"\r\nkumi-prov result crc=0a1b2c3e profile=ok store=ok\r\n")
+        timeout = ("the board did not answer in time", provision.UNKNOWN)
+        for name, port in (
+            ("in the read that found ready", FakePort(self.READY + self.RESULT + good)),
+            ("from another request, in that read", FakePort(self.READY + other)),
+            ("from another request, after the write", FakePort(self.READY, after=[other])),
+            ("without a checksum",
+             FakePort(self.READY, after=[b"\r\nkumi-prov result " + good])),
+        ):
+            with self.subTest(name):
+                problem = self.install(port)
+                self.assertEqual((problem.lines, problem.code), (timeout, 3))
+                self.assertEqual(port.written, self.IMAGE)
+        # The real answer still counts after a late one.
+        self.assertIsNone(self.install(FakePort(self.READY, after=[other, self.RESULT + good])))
+
+    def test_connection_lost_while_clearing_the_input(self):
+        port = FakePort(self.READY)
+        port.reset_input_buffer = mock.Mock(side_effect=termios.error(6, "synthetic"))
+        problem = self.install(port)
+        self.assertEqual((problem.lines, problem.code),
+                         (("connection lost", "nothing was sent"), 1))
+        self.assertEqual(port.written, b"")
 
     def test_sends_nothing_to_the_wrong_or_a_silent_board(self):
         for script, line in (
@@ -467,8 +556,7 @@ class ProvisionTests(unittest.TestCase):
     def test_refusals_and_unknown_results(self):
         kept = "the board keeps its old settings"
         for reply, code, lines in (
-            (b"request=bad_checksum", 1, ("the board refused the request: bad_checksum", kept)),
-            (b"request=outbox_pending", 1, ("the board refused the request: outbox_pending", kept)),
+            (b"refused=outbox_pending", 1, ("the board still holds unsent observations", kept)),
             (b"profile=invalid store=ok missing=home_id,mode invalid=target", 1,
              ("the board did not accept the settings: profile=invalid store=ok",
               "home_id: missing on the board", "mode: missing on the board",
@@ -485,8 +573,13 @@ class ProvisionTests(unittest.TestCase):
         ):
             with self.subTest(reply=reply):
                 problem = self.install(
-                    FakePort(self.READY, after=[b"kumi-prov result " + reply + b"\r\n"]))
+                    FakePort(self.READY, after=[self.RESULT + reply + b"\r\n"]))
                 self.assertEqual((problem.lines, problem.code), (lines, code))
+
+    def test_a_report_without_checksum_leaves_the_result_open(self):
+        problem = self.install(FakePort(self.READY, after=[b"\r\nkumi-prov error leaked\r\n"]))
+        self.assertEqual((problem.lines, problem.code),
+                         (("the board reports an unreadable request", provision.UNKNOWN), 3))
 
     def test_lost_connection_and_timeout_after_sending(self):
         for after, line in (
@@ -531,7 +624,7 @@ class ProvisionTests(unittest.TestCase):
             (["esp32s3"], 1, "error: this is not the target of the chosen board"),
             (["esp32", "refused_save"], 3, "error: the board did not accept the settings: "
                                            "profile=store_failed store=failed"),
-            (["esp32", "noise"], 1, "error: the board refused the request: bad_checksum"),
+            (["esp32", "noise"], 3, "error: the board reports an unreadable request"),
             (["esp32", "lost"], 3, "error: connection lost"),
             (["esp32", "silent"], 3, "error: the board did not answer in time"),
         ):

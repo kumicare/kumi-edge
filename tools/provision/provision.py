@@ -15,6 +15,7 @@ import stat
 import struct
 import subprocess
 import sys
+import termios
 import time
 import zlib
 
@@ -42,7 +43,6 @@ UNIQUE_FIELDS = ("board_id", "gateway_id", "mqtt_client_id")
 PROFILE_WORDS = ("ok", "absent", "corrupt", "unsupported_version", "invalid", "store_failed")
 STORE_WORDS = ("ok", "not_found", "wrong_type", "too_long", "no_space", "no_free_pages",
                "new_version_found", "not_ready", "failed")
-REQUEST_WORDS = ("unsupported_version", "too_long", "bad_checksum", "timed_out", "outbox_pending")
 
 BAUD = 115200
 CONFIG_MAX = 16384
@@ -89,13 +89,34 @@ def tracked_by_git(path):
     return code == 0
 
 
+def refuse_tracked(path):
+    if tracked_by_git(path):
+        raise Problem("file is tracked by Git")
+
+
+def still_at(path, info):
+    """Whether `path` is, without any link, the file that `info` describes."""
+    try:
+        now = os.lstat(path)
+        return path.resolve() == path and (now.st_dev, now.st_ino) == (info.st_dev, info.st_ino)
+    except (OSError, RuntimeError):
+        return False
+
+
 def read_private(path, limit):
     """Reads a file that only its owner can read and that Git does not track."""
     try:
-        path = Path(path).resolve()
-        # Not blocking, so that a FIFO cannot hang the tool.
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        path = Path(path).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
+        path = None
+    if path is None:
+        raise Problem("file cannot be opened")
+    # Checked before and after opening, so that a change in between is noticed.
+    refuse_tracked(path)
+    try:
+        # Not blocking, so that a FIFO cannot hang the tool.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
         fd = -1
     if fd < 0:
         raise Problem("file cannot be opened")
@@ -107,8 +128,9 @@ def read_private(path, limit):
             raise Problem("file belongs to another user")
         if info.st_mode & 0o077:
             raise Problem("group or others have access to the file; use chmod 600")
-        if tracked_by_git(path):
-            raise Problem("file is tracked by Git")
+        refuse_tracked(path)
+        if not still_at(path, info):
+            raise Problem("file was replaced during the check")
         data = file.read(limit + 1)
     if len(data) > limit:
         raise Problem("file is too long")
@@ -248,16 +270,20 @@ class Lines:
     def __init__(self, port, clock=time.monotonic):
         self.port, self.clock, self.buffer = port, clock, b""
 
-    def next(self, kind, seconds):
-        """Returns the text after `kumi-prov KIND`, or None after `seconds`."""
-        prefix = b"kumi-prov " + kind + b" "
+    def clear(self):
+        self.buffer = b""
+        self.port.reset_input_buffer()
+
+    def next(self, kinds, seconds):
+        """Returns the first line of these kinds without `kumi-prov`, or None after `seconds`."""
+        prefixes = tuple(b"kumi-prov " + kind + b" " for kind in kinds)
         end = self.clock() + seconds
         while True:
             line, newline, rest = self.buffer.partition(b"\n")
             if newline:
                 self.buffer = rest
-                if line.startswith(prefix):
-                    return line[len(prefix):].rstrip(b"\r")
+                if line.startswith(prefixes):
+                    return line[len(b"kumi-prov "):].rstrip(b"\r")
                 continue
             if self.clock() >= end:
                 return None
@@ -270,17 +296,15 @@ def words(pattern):
 
 
 FIELD_LIST = b"(%s(?:,%s)*)" % ((words(FIELDS).replace(b"(", b"(?:"),) * 2)
-READY = re.compile(rb"version=([0-9]{1,3}) target=" + words(["esp32", "esp32s3"]))
+READY = re.compile(rb"ready version=([0-9]{1,3}) target=" + words(["esp32", "esp32s3"]))
 RESULT = re.compile(rb"profile=" + words(PROFILE_WORDS) + rb" store=" + words(STORE_WORDS) +
                     rb"(?: missing=" + FIELD_LIST + rb")?(?: invalid=" + FIELD_LIST + rb")?")
-REJECTED = re.compile(rb"request=" + words(REQUEST_WORDS))
 
 
 def check_result(text):
-    """Raises unless the board stored the settings."""
-    rejected = REJECTED.fullmatch(text)
-    if rejected:
-        raise Problem(f"the board refused the request: {rejected[1].decode()}",
+    """Raises unless the board stored the settings. `text` answers this very request."""
+    if text == b"refused=outbox_pending":
+        raise Problem("the board still holds unsent observations",
                       "the board keeps its old settings")
     result = RESULT.fullmatch(text)
     if not result:
@@ -300,9 +324,12 @@ def install(port, image, target, clock=time.monotonic):
     """Sends the image once, to a board that announced the right target."""
     sent = False
     lost = None
+    # The board repeats the checksum of the request, so that a late answer to an
+    # earlier request cannot confirm this one.
+    bound = b"result crc=" + image[7:11].hex().encode()
     try:
         lines = Lines(port, clock)
-        text = lines.next(b"ready", READY_SECONDS)
+        text = lines.next([b"ready"], READY_SECONDS)
         if text is None:
             raise Problem("the board did not announce that it accepts settings",
                           "nothing was sent")
@@ -311,13 +338,17 @@ def install(port, image, target, clock=time.monotonic):
             raise Problem("the firmware expects another settings format", "nothing was sent")
         if ready[2] != target:
             raise Problem("this is not the target of the chosen board", "nothing was sent")
+        lines.clear()
         sent = True
         port.write(image)
-        text = lines.next(b"result", RESULT_SECONDS)
+        text = lines.next([bound, b"error"], RESULT_SECONDS)
         if text is None:
             raise Problem("the board did not answer in time", UNKNOWN, code=EXIT_UNKNOWN)
-        check_result(text)
-    except OSError:  # includes every pyserial error
+        if not text.startswith(bound):
+            # Without a readable request there is no checksum to repeat.
+            raise Problem("the board reports an unreadable request", UNKNOWN, code=EXIT_UNKNOWN)
+        check_result(text[len(bound) + 1:])
+    except (OSError, termios.error):  # includes every pyserial error
         lost = True
     except KeyboardInterrupt:
         lost = False
@@ -372,7 +403,7 @@ def run(argv):
         raise Problem("not confirmed", "nothing was sent")
     try:
         port = open_port(options.port)
-    except (OSError, ImportError):
+    except (OSError, ImportError, termios.error):
         port = None
     if port is None:
         raise Problem("the port cannot be opened, or pyserial is not installed", "nothing was sent")

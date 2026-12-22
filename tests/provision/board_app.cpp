@@ -119,13 +119,17 @@ int serve(BoardTarget target, const std::string &test_case) {
             event = parser.push(byte, now);
         }
         if (event == RequestEvent::Ready) {
+            // Read it now, because save_profile() wipes the buffer.
+            char crc[9];
+            const std::uint8_t *at = buffer.data() + kImageHeaderLen - 4;
+            std::snprintf(crc, sizeof(crc), "%02x%02x%02x%02x", at[0], at[1], at[2], at[3]);
             const ProfileReport report = save_profile(store, buffer, parser.length(), target);
             if (report.ok() && !profile.load(store, scratch, target).ok())
                 return 4;
-            line("result " + report_text(report));
+            line("result crc=" + std::string(crc) + " " + report_text(report));
             parser.reset(); // a real board restarts here after ok
         } else if (event != RequestEvent::None) {
-            line(std::string("result request=") + to_string(event));
+            line(std::string("error ") + to_string(event));
         }
         if (now - last_input >= RequestParser::kIdleTimeoutMs && now - last_ready >= 1000) {
             line(ready);
