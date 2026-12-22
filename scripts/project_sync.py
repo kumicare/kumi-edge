@@ -11,6 +11,8 @@ ROLES = {"dot": "Dot", "codex": "Codex", "claude": "Claude Code", "grok": "Grok 
 # Status texts written by scripts/review.py.
 INCOMPLETE = "Incomplete file list"
 SENSITIVE = "SENSITIVE FILES"
+REFUSED = ("GitHub refused the project token. "
+           "Check its permission and expiry, see docs/PROJECTS.md. ")
 BOARD = """
 query {
   organization(login:"kumicare") {
@@ -70,7 +72,10 @@ def gh(*args, data=None, project=False):
         path = ".".join(map(str, first.get("path") or []))
         reason = " ".join(f'{first.get("type", "")} {path} {first.get("message", "")}'.split())
         reason = reason or " ".join(result.stderr.decode(errors="replace").split())
-        raise RuntimeError(f"gh exit {result.returncode}: {reason[:200]}")
+        refused = (str(body.get("status")) in {"401", "403"} or
+                   first.get("type") in {"FORBIDDEN", "INSUFFICIENT_SCOPES", "NOT_FOUND"})
+        raise RuntimeError((REFUSED if project and refused else "") +
+                           f"gh exit {result.returncode}: {reason[:200]}")
     return response
 
 
@@ -158,7 +163,9 @@ def mutate(commands):
 
 def sync():
     board = graphql(BOARD, project=True)["organization"]["projectV2"]
-    if not board or board["id"] != PROJECT or board["public"]:
+    if not board:
+        raise RuntimeError(REFUSED + "No project returned")
+    if board["id"] != PROJECT or board["public"]:
         raise ValueError("Expected private Kumi dashboard")
     fields = {x["name"]: x for x in rows(board["fields"])}
     options = {o["name"]: o["id"] for o in fields["Status"]["options"]}

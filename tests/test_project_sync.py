@@ -182,6 +182,12 @@ class Sync(TestCase):
                 self.run_sync(fake)
             self.assertEqual(len(fake.calls), 1)
 
+    def test_hidden_board_reports_a_refused_token(self):
+        fake = FakeGitHub([], [], [])
+        fake.board = None
+        with self.assertRaisesRegex(RuntimeError, "refused the project token"):
+            self.run_sync(fake)
+
     def test_truncated_field_values_stop_the_sync(self):
         item = self.item(1)
         item["fieldValues"]["totalCount"] = 26
@@ -190,11 +196,11 @@ class Sync(TestCase):
 
 
 class Errors(TestCase):
-    def failure(self, code, stdout, stderr=b""):
+    def failure(self, code, stdout, stderr=b"", project=False):
         result = subprocess.CompletedProcess([], code, stdout.encode(), stderr)
         with mock.patch("project_sync.subprocess.run", return_value=result), \
                 self.assertRaises(RuntimeError) as caught:
-            gh("graphql", data={})
+            gh("graphql", data={}, project=project)
         return str(caught.exception)
 
     def test_reason_is_kept_short(self):
@@ -205,6 +211,18 @@ class Errors(TestCase):
         self.assertIn("Bad credentials", self.failure(1, '{"message":"Bad credentials"}'))
         self.assertIn("gh exit 1: connection reset", self.failure(1, "", b"connection\nreset\n"))
         self.failure(0, json.dumps(dict(data={}, errors=[error])))
+
+    def test_refused_project_token_is_named_without_its_value(self):
+        errors = [json.dumps(dict(data=None, errors=[dict(type=kind, message="no")]))
+                  for kind in ("FORBIDDEN", "INSUFFICIENT_SCOPES", "NOT_FOUND")]
+        errors += [json.dumps(dict(message="no", status=status)) for status in ("401", "403")]
+        for body in errors:
+            with self.subTest(body), mock.patch.dict(os.environ, PROJECT_SYNC_TOKEN=TOKEN):
+                reason = self.failure(1, body, project=True)
+                self.assertIn(project_sync.REFUSED, reason)
+                self.assertNotIn(TOKEN, reason)
+                self.assertNotIn(project_sync.REFUSED, self.failure(1, body))
+        self.assertNotIn(project_sync.REFUSED, self.failure(1, "", b"timeout", project=True))
 
 
 class Workflow(TestCase):
