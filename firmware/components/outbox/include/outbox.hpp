@@ -90,6 +90,8 @@ class Outbox {
         bool used = false;
     };
 
+    enum class HeaderState : uint8_t { Valid, Invalid, Unreadable };
+
     Storage &storage_;
     Config config_;
     IndexEntry index_[kMaxIndex]{};
@@ -115,36 +117,42 @@ class Outbox {
     size_t slots_per_bank() const;
     size_t sectors_per_bank() const;
     size_t max_live() const { return config_.capacity + config_.acked_history; }
-    OutboxStatus format_bank(size_t bank, uint32_t generation);
+    OutboxStatus format_blank_partition();
     OutboxStatus load_bank(size_t bank);
     OutboxStatus recover();
     OutboxStatus salvage();
-    OutboxStatus append_record(const IndexEntry &entry, const uint8_t *payload);
+    OutboxStatus append_record(IndexEntry &entry, const uint8_t *payload);
     OutboxStatus append_stats();
+    OutboxStatus reserve_slot();
+    OutboxStatus write_slot(size_t offset);
+    OutboxStatus write_stats(size_t offset);
+    OutboxStatus copy_record(const IndexEntry &entry, size_t offset);
+    OutboxStatus move_live_records(size_t dest, uint32_t generation);
     OutboxStatus compact();
     OutboxStatus erase_bank(size_t bank);
     OutboxStatus write_bank_header(size_t bank, uint32_t generation);
     OutboxStatus retire_oldest_acked();
-    bool read_bank_header(size_t bank, uint32_t *generation) const;
-    bool bank_is_blank(size_t bank) const;
+    HeaderState read_bank_header(size_t bank, uint32_t *generation) const;
     bool slot_is_erased(const uint8_t *slot) const;
     bool decode_observation(const uint8_t *slot, IndexEntry *entry) const;
-    bool scan_has_committed_record() const;
     int find_id(const uint8_t *id, size_t id_len) const;
     int find_free() const;
     int find_oldest_acked() const;
     bool fill_view(const IndexEntry &entry, ObservationView *out);
     bool valid_id(const uint8_t *id, size_t id_len) const;
-    bool ensure_append_space();
-    OutboxStatus persist_counters();
+    bool ensure_append_space() const;
     uint8_t state_rank(DeliveryState state) const;
-    void apply_salvage_record(const IndexEntry &decoded);
-    bool salvage_has_terminal(const uint8_t *id, size_t id_len, uint64_t sequence) const;
-    bool find_salvage_copy_in_bank(size_t bank, const IndexEntry &entry, size_t *offset) const;
-    size_t count_free_trailing_slots(size_t bank, size_t *first_free_offset) const;
+    OutboxStatus apply_salvage_record(const IndexEntry &decoded);
+    bool same_record(const IndexEntry &a, const IndexEntry &b) const;
     bool offset_in_bank(size_t offset, size_t bank) const;
-    OutboxStatus write_raw_slot(size_t offset, const IndexEntry &entry, const uint8_t *payload);
-    OutboxStatus stage_missing_to_bank(size_t src, size_t dest, size_t missing_count);
+    OutboxStatus stage_missing_to_bank(size_t src);
+    // These return false when the flash cannot be read. The result is then unknown.
+    bool region_is_blank(size_t start, size_t end, bool *blank) const;
+    bool scan_has_committed_record(bool *found) const;
+    bool salvage_has_terminal(const uint8_t *id, size_t id_len, uint64_t sequence,
+                              bool *found) const;
+    bool find_salvage_copy_in_bank(size_t bank, const IndexEntry &entry, size_t *offset) const;
+    bool find_free_trailing_slots(size_t bank, size_t *count, size_t *first_offset) const;
     void drop_unstageable_records(size_t src, size_t available_slots);
 };
 

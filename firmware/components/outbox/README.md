@@ -21,7 +21,7 @@ the next `Outbox` call.
 
 Pending capacity overflow returns `Overflow` and never deletes a pending record.
 The overflow counter stays in RAM during an overflow episode and is persisted
-with the next successful append.
+just before the next record.
 
 The broker-acked dedup window is bounded by `acked_history`. Re-enqueuing a
 retired ID is accepted as a new pending record. Backend idempotency by
@@ -65,8 +65,26 @@ Selected limits (enforced by `static_assert` in `outbox.cpp`):
 Format magics were bumped from v1 (`KBNK` / `OBX1` / `TAT1`) to v2 (`KBN2` /
 `OBX2` / `TAT2`). Data written by the old 576-byte slot layout fails both the
 bank header check and the record magic check at the 1024-byte stride, so v1
-records are never misread as valid v2 records; `open()` reformats a fresh v2
-bank instead.
+records are never misread as valid v2 records. `open()` returns `Corrupt` and
+keeps the v1 data, because it may hold observations that were not delivered.
+Erase the `kumi_outbox` partition by hand before the first start with v2.
+
+## Flash errors
+
+- A read error during `open()` returns `StorageError` and stops all writes and
+  erases. The caller can call `open()` again.
+- `open()` formats only a partition that was read completely and is blank. The
+  only exception is an incomplete first header, which a power loss during the
+  first format leaves behind; no record can exist at that time. Any other
+  content without a v2 record returns `Corrupt` and stays as it is.
+- Every append first reads the slot and uses it only when it is erased. A partly
+  written slot is skipped and becomes usable again after its bank is erased.
+- Compaction changes the index only after the header of the new bank is valid.
+  If the header write fails and the header cannot be read back, the outbox
+  closes itself: that call returns `StorageError`, `opened()` is false and the
+  owner must call `open()` again.
+- After `StorageError` from `enqueue()` the record is not in the queue, but it
+  may be in flash and appear after a restart. Retry with the same ID and payload.
 
 ## Stack, RAM, and flash
 
