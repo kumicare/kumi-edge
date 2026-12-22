@@ -173,19 +173,26 @@ bool Outbox::bank_is_blank(size_t bank) const {
 OutboxStatus Outbox::erase_bank(size_t bank) {
     if (bank_is_blank(bank))
         return OutboxStatus::Ok;
-    if (erase_count_ >= config_.max_erases)
+    const size_t sectors = sectors_per_bank();
+    if (erase_count_ + sectors > config_.max_erases)
         return OutboxStatus::WearLimit;
     const size_t start = bank_offset(bank);
-    const size_t sectors = sectors_per_bank();
     const size_t first = start / storage_.sector_size();
     for (size_t i = 0; i < sectors; ++i) {
-        if (erase_count_ >= config_.max_erases)
-            return OutboxStatus::WearLimit;
         if (!storage_.erase_sector(first + i))
             return OutboxStatus::StorageError;
         ++erase_count_;
     }
-    return OutboxStatus::Ok;
+    return persist_counters();
+}
+
+OutboxStatus Outbox::persist_counters() {
+    uint32_t generation = 0;
+    if (!read_bank_header(active_bank_, &generation))
+        return OutboxStatus::Ok;
+    if (!ensure_append_space())
+        return OutboxStatus::Ok;
+    return append_stats();
 }
 
 OutboxStatus Outbox::write_bank_header(size_t bank, uint32_t generation) {
@@ -254,6 +261,12 @@ OutboxStatus Outbox::append_record(const IndexEntry &entry, const uint8_t *paylo
         return OutboxStatus::StorageError;
 
     next_offset_ += kSlotSize;
+    if (overflow_dirty_) {
+        overflow_dirty_ = false;
+        const OutboxStatus persisted = persist_counters();
+        if (persisted != OutboxStatus::Ok)
+            return persisted;
+    }
     return OutboxStatus::Ok;
 }
 
@@ -489,12 +502,36 @@ bool Outbox::scan_has_committed_record() const {
     return false;
 }
 
+uint8_t Outbox::state_rank(DeliveryState state) const { return static_cast<uint8_t>(state); }
+
+void Outbox::apply_salvage_record(const IndexEntry &decoded) {
+    const int existing = find_id(decoded.id, decoded.id_len);
+    const bool terminal =
+        decoded.state == DeliveryState::BackendCommitted || decoded.state == DeliveryState::Retired;
+    if (terminal) {
+        if (existing >= 0 && decoded.sequence >= index_[existing].sequence)
+            index_[existing] = IndexEntry{};
+        return;
+    }
+    if (existing >= 0) {
+        if (decoded.sequence < index_[existing].sequence)
+            return;
+        if (decoded.sequence == index_[existing].sequence &&
+            state_rank(decoded.state) < state_rank(index_[existing].state))
+            return;
+        index_[existing] = decoded;
+        return;
+    }
+    const int slot = find_free();
+    if (slot >= 0)
+        index_[slot] = decoded;
+}
+
 OutboxStatus Outbox::salvage() {
     ++reformat_count_;
-    const uint32_t next_generation = generation_ + 1;
-    IndexEntry salvaged[kMaxIndex]{};
-    uint8_t payloads[kMaxIndex][kMaxPayloadLen]{};
-    size_t salvaged_count = 0;
+    for (size_t i = 0; i < kMaxIndex; ++i)
+        index_[i] = IndexEntry{};
+    next_sequence_ = 1;
 
     for (size_t bank = 0; bank < 2; ++bank) {
         const size_t start = bank_offset(bank) + kBankHeaderSize;
@@ -505,51 +542,56 @@ OutboxStatus Outbox::salvage() {
             IndexEntry decoded;
             if (!decode_observation(slot_buf_, &decoded))
                 continue;
-            if (decoded.state == DeliveryState::BackendCommitted ||
-                decoded.state == DeliveryState::Retired)
-                continue;
-            int existing = -1;
-            for (size_t i = 0; i < salvaged_count; ++i) {
-                if (ids_equal(salvaged[i].id, salvaged[i].id_len, decoded.id, decoded.id_len))
-                    existing = static_cast<int>(i);
-            }
-            if (existing >= 0 && salvaged[existing].sequence > decoded.sequence)
-                continue;
-            if (decoded.payload_len)
-                std::memcpy(payloads[existing >= 0 ? existing : salvaged_count],
-                            slot_buf_ + kRecordHeaderSize + kMaxIdLen, decoded.payload_len);
-            if (existing >= 0) {
-                salvaged[existing] = decoded;
-            } else if (salvaged_count < kMaxIndex) {
-                salvaged[salvaged_count++] = decoded;
-            }
+            decoded.flash_offset = cursor;
+            apply_salvage_record(decoded);
+            if (decoded.sequence >= next_sequence_)
+                next_sequence_ = decoded.sequence + 1;
         }
     }
 
-    const OutboxStatus formatted = format_bank(0, next_generation == 1 ? 1 : next_generation);
-    if (formatted != OutboxStatus::Ok)
-        return formatted;
-    generation_ = next_generation == 1 ? 1 : next_generation;
-    active_bank_ = 0;
-    next_offset_ = kBankHeaderSize;
-    for (size_t i = 0; i < kMaxIndex; ++i)
-        index_[i] = IndexEntry{};
+    while (broker_acked_count() > config_.acked_history) {
+        const int oldest = find_oldest_acked();
+        if (oldest < 0)
+            break;
+        index_[oldest] = IndexEntry{};
+        ++acked_retired_count_;
+    }
 
-    for (size_t i = 0; i < salvaged_count; ++i) {
+    for (size_t i = 0; i < kMaxIndex; ++i) {
+        if (!index_[i].used || index_[i].payload_len == 0)
+            continue;
+        if (!storage_.read(index_[i].flash_offset + kRecordHeaderSize + kMaxIdLen,
+                           salvage_payload_[i], index_[i].payload_len))
+            return OutboxStatus::StorageError;
+    }
+
+    const size_t dest = 1;
+    const OutboxStatus erased = erase_bank(dest);
+    if (erased != OutboxStatus::Ok)
+        return erased;
+    active_bank_ = dest;
+    next_offset_ = bank_offset(dest) + kBankHeaderSize;
+
+    for (size_t i = 0; i < kMaxIndex; ++i) {
+        if (!index_[i].used)
+            continue;
         const uint8_t empty_payload = 0;
-        const uint8_t *bytes = salvaged[i].payload_len ? payloads[i] : &empty_payload;
-        const OutboxStatus appended = append_record(salvaged[i], bytes);
+        const uint8_t *bytes = index_[i].payload_len ? salvage_payload_[i] : &empty_payload;
+        const OutboxStatus appended = append_record(index_[i], bytes);
         if (appended != OutboxStatus::Ok)
             return appended;
-        salvaged[i].flash_offset = next_offset_ - kSlotSize;
-        const int slot = find_free();
-        if (slot < 0)
-            return OutboxStatus::Corrupt;
-        index_[slot] = salvaged[i];
-        if (salvaged[i].sequence >= next_sequence_)
-            next_sequence_ = salvaged[i].sequence + 1;
+        index_[i].flash_offset = next_offset_ - kSlotSize;
     }
-    return append_stats();
+
+    const OutboxStatus stats = append_stats();
+    if (stats != OutboxStatus::Ok)
+        return stats;
+    const uint32_t next_generation = generation_ == 0 ? 1 : generation_ + 1;
+    const OutboxStatus header = write_bank_header(dest, next_generation);
+    if (header != OutboxStatus::Ok)
+        return header;
+    generation_ = next_generation;
+    return load_bank(dest);
 }
 
 OutboxStatus Outbox::recover() {
@@ -603,7 +645,7 @@ OutboxStatus Outbox::open() {
 
     bank_size_ = storage_.size() / 2;
     bank_size_ -= bank_size_ % storage_.sector_size();
-    if (slots_per_bank() < max_live() + 2)
+    if (slots_per_bank() < max_live() + 8)
         return OutboxStatus::InvalidArgument;
 
     const OutboxStatus recovered = recover();
@@ -654,14 +696,14 @@ OutboxStatus Outbox::enqueue(const uint8_t *id, size_t id_len, const uint8_t *pa
 
     if (pending_count() >= config_.capacity) {
         ++overflow_count_;
-        (void)append_stats();
+        overflow_dirty_ = true;
         return OutboxStatus::Overflow;
     }
 
     const int slot = find_free();
     if (slot < 0) {
         ++overflow_count_;
-        (void)append_stats();
+        overflow_dirty_ = true;
         return OutboxStatus::Overflow;
     }
 

@@ -2,10 +2,9 @@
 #include "outbox.hpp"
 
 extern "C" void app_main() {
-    kumi::EspPartitionStorage storage;
-    // Compile-and-link check only. Missing partition must not erase user NVS.
+    static kumi::EspPartitionStorage storage;
+    // Compile-and-link check only. Keep the outbox off the task stack.
     (void)storage.bind(kumi::EspPartitionStorage::kDefaultLabel);
-    kumi::Outbox::Config config;
-    kumi::Outbox box(storage, config);
+    static kumi::Outbox box(storage, kumi::Outbox::Config{});
     (void)box.open();
 }

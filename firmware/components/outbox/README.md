@@ -20,11 +20,23 @@ the next `Outbox` call.
   bounded.
 
 Pending capacity overflow returns `Overflow` and never deletes a pending record.
+The overflow counter stays in RAM during an overflow episode and is persisted
+with the next successful append.
+
+The broker-acked dedup window is bounded by `acked_history`. Re-enqueuing a
+retired ID is accepted as a new pending record. Backend idempotency by
+observation ID remains required.
+
+A 64 KiB `kumi_outbox` partition supports the default capacity 16 and history 16.
+`open()` requires at least `capacity + acked_history + 8` slots per bank.
 
 ## Stack and flash
 
-Large slot and payload buffers live in the object, not on the caller stack.
-Compaction still erases flash sectors and must not run in a BLE callback.
+Large slot, payload and salvage buffers live in the object, not on the caller
+stack. Allocate `Outbox` in static storage. Compaction still erases flash
+sectors and must not run in a BLE callback.
+Host tests compile the outbox with ASan/UBSan and reject any function whose
+`-fstack-usage` exceeds 1024 bytes.
 
 Wear is bounded by `Config.max_erases`. The erase count is persisted in
 append-only stats records and restored on `open()`.

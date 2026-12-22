@@ -96,6 +96,7 @@ class Outbox {
     uint8_t id_buf_[kMaxIdLen]{};
     uint8_t slot_buf_[kSlotSize]{};
     uint8_t scratch_payload_[kMaxPayloadLen]{};
+    uint8_t salvage_payload_[kMaxIndex][kMaxPayloadLen]{};
     size_t bank_size_ = 0;
     size_t active_bank_ = 0;
     uint32_t generation_ = 0;
@@ -107,6 +108,7 @@ class Outbox {
     uint32_t acked_retired_count_ = 0;
     uint32_t reformat_count_ = 0;
     bool opened_ = false;
+    bool overflow_dirty_ = false;
 
     size_t bank_offset(size_t bank) const { return bank * bank_size_; }
     size_t slots_per_bank() const;
@@ -133,6 +135,9 @@ class Outbox {
     bool fill_view(const IndexEntry &entry, ObservationView *out);
     bool valid_id(const uint8_t *id, size_t id_len) const;
     bool ensure_append_space();
+    OutboxStatus persist_counters();
+    uint8_t state_rank(DeliveryState state) const;
+    void apply_salvage_record(const IndexEntry &decoded);
 };
 
 inline const char *outbox_status_name(OutboxStatus status) {

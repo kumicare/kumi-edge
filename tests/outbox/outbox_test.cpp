@@ -162,12 +162,14 @@ void test_overflow_is_explicit() {
     assert_view(view, "b", "payload-b", DeliveryState::Pending);
     assert(box.get(c.data(), c.size(), &view) == OutboxStatus::NotFound);
 
+    assert(box.mark_broker_acked(a.data(), a.size()) == OutboxStatus::Ok);
+    assert(box.enqueue(c.data(), c.size(), pc.data(), pc.size()) == OutboxStatus::Ok);
+
     Outbox recovered(flash, test_config(2));
     assert(recovered.open() == OutboxStatus::Ok);
-    assert(recovered.occupied_count() == 2);
     assert(recovered.overflow_count() >= 1);
-    assert(recovered.get(a.data(), a.size(), &view) == OutboxStatus::Ok);
-    assert(recovered.get(c.data(), c.size(), &view) == OutboxStatus::NotFound);
+    assert(recovered.get(b.data(), b.size(), &view) == OutboxStatus::Ok);
+    assert(recovered.get(c.data(), c.size(), &view) == OutboxStatus::Ok);
     assert(flash.user_nvs_intact());
 }
 
@@ -374,6 +376,79 @@ void test_torn_first_header_reformats() {
     assert(flash.user_nvs_intact());
 }
 
+void damage_headers(FakeFlash &flash) {
+    const uint8_t zeros[16]{};
+    assert(flash.write(0, zeros, sizeof(zeros)));
+    assert(flash.write(flash.size() / 2, zeros, sizeof(zeros)));
+}
+
+void test_overflow_does_not_erase() {
+    FakeFlash flash;
+    Outbox box(flash, test_config(2));
+    assert(box.open() == OutboxStatus::Ok);
+    const auto a = bytes_of("oa");
+    const auto b = bytes_of("ob");
+    const auto extra = bytes_of("ox");
+    const auto payload = bytes_of("full");
+    assert(box.enqueue(a.data(), a.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    assert(box.enqueue(b.data(), b.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    const uint32_t erases_before = flash.erase_ops();
+    for (int i = 0; i < 32; ++i) {
+        assert(box.enqueue(extra.data(), extra.size(), payload.data(), payload.size()) ==
+               OutboxStatus::Overflow);
+    }
+    assert(flash.erase_ops() == erases_before);
+    assert(box.pending_count() == 2);
+    assert(box.overflow_count() == 32);
+}
+
+void test_salvage_honors_retired_records() {
+    FakeFlash flash;
+    Outbox box(flash, test_config(2));
+    assert(box.open() == OutboxStatus::Ok);
+    const auto payload = bytes_of("door");
+    const auto a = bytes_of("ra");
+    const auto b = bytes_of("rb");
+    const auto c = bytes_of("rc");
+    assert(box.enqueue(a.data(), a.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    assert(box.mark_broker_acked(a.data(), a.size()) == OutboxStatus::Ok);
+    assert(box.enqueue(b.data(), b.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    assert(box.mark_broker_acked(b.data(), b.size()) == OutboxStatus::Ok);
+    assert(box.enqueue(c.data(), c.size(), payload.data(), payload.size()) == OutboxStatus::Ok);
+    assert(box.mark_broker_acked(c.data(), c.size()) == OutboxStatus::Ok);
+    ObservationView view{};
+    assert(box.get(a.data(), a.size(), &view) == OutboxStatus::NotFound);
+
+    damage_headers(flash);
+    Outbox recovered(flash, test_config(2));
+    assert(recovered.open() == OutboxStatus::Ok);
+    assert(recovered.get(a.data(), a.size(), &view) == OutboxStatus::NotFound);
+    assert(recovered.pending_count() == 0);
+    assert(recovered.broker_acked_count() <= 2);
+}
+
+void test_salvage_many_ids_after_header_damage() {
+    FakeFlash flash(256 * 1024, 4096);
+    Outbox::Config config = test_config(8);
+    config.acked_history = 8;
+    Outbox box(flash, config);
+    assert(box.open() == OutboxStatus::Ok);
+    const auto payload = bytes_of("bulk");
+    for (int i = 0; i < 80; ++i) {
+        const std::string id = "s" + std::to_string(i);
+        assert(box.enqueue(reinterpret_cast<const uint8_t *>(id.data()), id.size(), payload.data(),
+                           payload.size()) == OutboxStatus::Ok);
+        assert(box.mark_broker_acked(reinterpret_cast<const uint8_t *>(id.data()), id.size()) ==
+               OutboxStatus::Ok);
+    }
+    damage_headers(flash);
+    Outbox recovered(flash, config);
+    assert(recovered.open() == OutboxStatus::Ok);
+    assert(recovered.pending_count() == 0);
+    assert(recovered.broker_acked_count() <= 8);
+    assert(flash.user_nvs_intact());
+}
+
 void test_view_lifetime_documented_by_copy() {
     FakeFlash flash;
     Outbox box(flash, test_config());
@@ -411,5 +486,8 @@ int main() {
     test_open_rejects_tight_slot_budget();
     test_torn_first_header_reformats();
     test_view_lifetime_documented_by_copy();
+    test_overflow_does_not_erase();
+    test_salvage_honors_retired_records();
+    test_salvage_many_ids_after_header_damage();
     return 0;
 }
