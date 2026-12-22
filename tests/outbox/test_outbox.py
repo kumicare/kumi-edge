@@ -21,7 +21,7 @@ class OutboxHostTests(unittest.TestCase):
         cls.binary = Path(cls.temp.name) / "outbox_test"
         cls.sanitized = Path(cls.temp.name) / "outbox_test_asan"
         common = [
-            "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+            "clang++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror",
             f"-I{include}", f"-I{ROOT / 'tests' / 'outbox'}",
             *[str(source) for source in sources],
         ]
