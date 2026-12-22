@@ -57,7 +57,7 @@ compatibility.
 4. Reuse the synthetic publisher/observer acceptance path to verify deserialization and duplicate
    delivery behavior, with no LINE integration yet.
 
-Next commit after ingestion: sensor_event migration and tests in kumi-brain-sql, using existing
+Next commit after ingestion: sensor_event migration and tests in kumi-center/sql, using existing
 Supabase PostgreSQL; unique event_id, occurred_at/received_at and JSONB original envelope. Keep DB
 connection credentials out of the Python bridge. Persist idempotently before deterministic rule
 evaluation. Design MQTT subscriber session/persistence and acknowledgment policy explicitly so a
@@ -94,7 +94,7 @@ cannot capture new BLE advertisements.
 
 ### M4-B — Idempotent persistence
 
-- **Modules:** kumi-brain-sql migrations/tests and backend persistence.
+- **Modules:** kumi-center/sql migrations/tests and backend persistence.
 - **Acceptance:** unique event_id, timestamps, original JSONB, least-privilege access and a Supabase
   retention/capacity plan.
 - **Test:** duplicate insert, transaction failure, migrations and authorization.
