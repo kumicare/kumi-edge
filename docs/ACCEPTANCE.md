@@ -1,4 +1,17 @@
-# Pre–Spring Boot acceptance
+# Acceptance records (historical)
+
+**These are old records, not instructions for the current firmware.** Everything about the door here was measured in
+October 2026 with the Mac bridge and v1 events, or in December 2026 with the passive probe. It proves nothing about
+`firmware/edge_receiver`, observation-v1 or the two-board path.
+
+| Looking for | Go to |
+| --- | --- |
+| Steps and results for one board (#12) | [phase0/single-board.md](phase0/single-board.md) |
+| Steps and results for both boards (#13) | [phase0/acceptance.md](phase0/acceptance.md) |
+| Rules of the gate | [TESTING.md](TESTING.md#local-physical-gate-for-the-maintainer) |
+
+Status on 2026-12-23: the new firmware and the observation support in kumi-center exist and pass their tests on a
+computer. No real board has run the new firmware yet.
 
 ## Camera transport experiment — 2026-10-02
 
@@ -62,7 +75,10 @@
 
 This experiment does not alter the physical door acceptance limits below.
 
-## Gates
+## Gates of the Mac bridge (October 2026)
+
+The table shows the state at that time. The account and topic rules of the broker have changed since, see
+[the broker guide](../deploy/mosquitto/README.md).
 
 | Gate                         | Evidence / current state                                                                                                    |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -74,13 +90,16 @@ This experiment does not alter the physical door acceptance limits below.
 | Restart ambiguity            | PASS: real broker replay reuses identical eventId/envelope after simulated exit between PUBACK and local acknowledgement    |
 | Network interruption         | PASS: 12-second local TCP-proxy outage preserves pending event; Paho reconnect delivers original event to real VPS observer |
 | Physical OPEN/CLOSED         | One real OPEN/CLOSED cycle PASS; user stopped; 10-cycle gate NOT COMPLETED                                                  |
-| Spring Boot / care DB / LINE | Not implemented; next phase                                                                                                 |
+| Spring Boot / care DB / LINE | Not implemented at that time. kumi-center followed later and has its own records                                            |
 
 Real transport evidence: `.local/transport/20261001T030030570321Z/report.json`. This is synthetic
 evidence, never substituted for physical CLOSED validation. Reports contain private event timing and
 stay under ignored `.local/`.
 
-## One-command physical check
+## One-command physical check of the Mac bridge (historical)
+
+**Do not use this for #12 or #13.** It starts the old Mac bridge, which sends v1 events. The new kumi-center does not
+accept them.
 
 Stop any older bridge first. Keep the door closed initially, then run from kumi-edge:
 
@@ -115,7 +134,9 @@ extra/missing transitions, restart conditions and subscription health before rep
 source timestamps and bridge log allow localized diagnosis. No bindkeys/passwords/raw BLE
 advertisements enter reports.
 
-## Reproducible automated checks
+## Automated checks of the Mac bridge (historical)
+
+The last two commands contact the live broker with accounts that the current broker setup removes.
 
 ```sh
 (cd legacy/python-bridge && ../../.venv/bin/python -m unittest discover -s tests -v)
@@ -137,7 +158,10 @@ completion of the full plan. The manually started acceptance process was not ter
 agent; operator can use Ctrl+C to stop it.
 
 <a id="dual-ble"></a>
-## ESP32 + ESP32-S3 雙接收實驗
+## ESP32 + ESP32-S3 雙接收實驗（2026-12-20，歷史紀錄）
+
+這是 `ble_probe` 的比對實驗，不是正式韌體的驗收。燒錄請改用 [tools/flash](../tools/flash/README.md)，
+不要使用下方的 `--target upload`，它不會檢查板子上保存的資料。
 
 測試程式位於 `firmware/ble_probe`。兩板使用相同 ESP-IDF C++ 原始碼，分別建置。
 只被動掃描，無須 BLE 配對金鑰，不發布 MQTT，不觸發 LINE。測試韌體會取代原程式，
@@ -180,4 +204,4 @@ ESP-IDF 6.1.1、PlatformIO espressif32 9.0.0。兩板原 Flash 均已先完整�
 
 此區間 ESP32 收到 16 筆，ESP32-S3 收到 36 筆，雙方佇列丟棄數均為 0。
 結論限於雙板可以同時收到相同門磁廣播內容。未做解密、身分與方向認定或通知，
-重播不能視為獨立門磁事件，未用來估計漏接率。正式 10 組循環及長時間驗收仍待辦。
+重播不能視為獨立門磁事件，未用來估計漏接率。正式 10 組循環改用新韌體，見 [phase0/acceptance.md](phase0/acceptance.md)。長時間驗收仍待辦。

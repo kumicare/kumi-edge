@@ -1,4 +1,7 @@
-"""External TLS/auth/ACL probe; credentials never printed, no sensor events sent."""
+"""External TLS/auth/ACL probe; credentials never printed, no sensor events sent.
+
+Historical: it uses the retired door-sensor account, which has no rights on the broker any more.
+"""
 import os
 from pathlib import Path
 import socket

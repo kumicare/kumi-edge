@@ -12,9 +12,13 @@ bash scripts/check.sh
 pio run -d firmware/ble_probe -e esp32 -e esp32s3
 ```
 
-The offline suite covers native AD parsing, legacy bridge, comparison logic, coordination and the v1 schema. CI also checks formatting, Clang analysis of the host parser, Gitleaks, ownership and the two 1 MiB probe application partitions. Add each new module's tests to discovery and its build checks before release. New modules can add self-contained tests under their assigned paths. Request a separate tooling issue for shared changes. CI requires no sibling repo, device or family credentials.
+The offline suite covers native AD parsing, legacy bridge, comparison logic, coordination and the v1 schema. CI also checks formatting, Clang analysis of the host parser, Gitleaks, ownership and the size of the firmware builds. Add each new module's tests to discovery and its build checks before release. New modules can add self-contained tests under their assigned paths. Request a separate tooling issue for shared changes. CI requires no sibling repo, device or family credentials.
 
 ## Local physical gate for the maintainer
+
+The exact steps and the result tables are in [one board at a time (#12)](phase0/single-board.md) and
+[both boards (#13)](phase0/acceptance.md). [The report tool](../tools/acceptance/README.md) counts every hop.
+These are the rules behind them:
 
 1. Confirm #10 readiness, existing firmware backups, approved local provisioning and independent fallback. No real credentials in source, artifacts, issues or logs. Confirm correct target before flashing. Stop the Mac publisher. Keep household members and pets safe.
 2. Power each board separately. With the assigned sensor, verify OPEN and CLOSED over room Wi-Fi, authenticated MQTT TLS to Hostinger, kumi-center commit and the intended private LINE Bot conversation. Both boards must work independently.
@@ -24,12 +28,10 @@ The offline suite covers native AD parsing, legacy bridge, comparison logic, coo
 
 ## Component builds
 
-Run `bash scripts/build_ci.sh esp32` and `bash scripts/build_ci.sh esp32s3`. Each component must supply a tests/NAME/idf_app PlatformIO build with the same two target names. The header-only connectivity module uses tests/ci_connectivity until it has its own harness. These are compile checks, not on-device tests. See [review policy](REVIEW.md).
+Run `bash scripts/build_ci.sh esp32` and `bash scripts/build_ci.sh esp32s3`. Each component must supply a tests/NAME/idf_app PlatformIO build with the same two target names. These are compile checks, not on-device tests. See [review policy](REVIEW.md).
 
-The connectivity harness in tests/ci_connectivity is conditional on
-firmware/components/connectivity from #15. On #20 alone the firmware matrix
-builds the probe only. Verify both harness builds on the combined revision
-before treating connectivity as compiled.
+The main app `firmware/edge_receiver` is not in that list. CI builds it in its own job and checks the
+result with `tests/integration/check_build.py`. See [its guide](../firmware/edge_receiver/README.md#build).
 
 ## Edge CI jobs and cache
 
