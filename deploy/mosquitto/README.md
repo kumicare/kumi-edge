@@ -157,15 +157,21 @@ EOF
 ```sh
 bash <<'EOF'
 set -eu
-fail() { echo "停止：$1" >&2; docker compose stop; exit 1; }
 cd /opt/kumi-care/mosquitto
+# 任何一步失敗都會停止 broker
+step='啟動 broker'
+trap '[ "$?" = 0 ] || { echo "停止：$step 失敗" >&2; docker compose stop; }' EXIT
 docker compose up -d --force-recreate
 sleep 3
+step='讀取 listener'
 listeners=$(ss -lnt)
-printf '%s\n' "$listeners" | grep -q '0\.0\.0\.0:8883 ' || fail '8883 沒有開啟'
-printf '%s\n' "$listeners" | grep -q '127\.0\.0\.1:8884 ' || fail '8884 沒有開啟'
+step='開啟 8883'
+printf '%s\n' "$listeners" | grep -q '0\.0\.0\.0:8883 '
+step='開啟 8884'
+printf '%s\n' "$listeners" | grep -q '127\.0\.0\.1:8884 '
+step='權限檢查'
+python3 /home/che/kumi-care-deploy/gateway_account.py check gateway-a gateway-b
 docker exec kumi-care-mosquitto mosquitto -h | head -1
-python3 /home/che/kumi-care-deploy/gateway_account.py check gateway-a gateway-b || fail '權限檢查失敗'
 EOF
 ```
 

@@ -11,8 +11,8 @@ sed() { on_vps sed "$@"; }
 ls() { on_vps ls "$@"; }
 install() { on_vps install "$@"; }
 test() { if [ "$1" = -e ]; then on_vps test "$@"; else builtin test "$@"; fi; }
-ss() { command docker exec "$BROKER" netstat -lnt; }
-python3() { "$PYTHON" "$TESTS/vps_account.py" "${@:2}"; }
+ss() { [ -z "${SS_FAILS:-}" ] || return 1; command docker exec "$BROKER" netstat -lnt; }
+python3() { [ -z "${CHECK_FAILS:-}" ] || return 1; "$PYTHON" "$TESTS/vps_account.py" "${@:2}"; }
 
 start_broker() {
   command docker start "$BROKER" >/dev/null

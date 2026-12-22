@@ -173,3 +173,12 @@ class Migration(BrokerFiles):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('8884', result.stderr)
         self.assertEqual(docker('ps', '--quiet', '--filter', f'name={self.container}'), b'')
+
+    def test_start_stops_the_broker_when_a_check_cannot_run(self):
+        self.follow('migrate')
+        for failure, step in (('SS_FAILS', '讀取 listener'), ('CHECK_FAILS', '權限檢查')):
+            with self.subTest(failure=failure):
+                result = self.bash(documented('start'), **{failure: '1'})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(step, result.stderr)
+                self.assertEqual(docker('ps', '--quiet', '--filter', f'name={self.container}'), b'')
