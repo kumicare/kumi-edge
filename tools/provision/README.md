@@ -66,6 +66,7 @@ may appear between them. The command ignores every other line.
 | `kumi-prov ready version=1 target=esp32` | every second while the app accepts settings |
 | `kumi-prov result crc=0a1b2c3d profile=ok store=ok` | after `save_profile()`; the text after `crc` is `format_report()` |
 | `kumi-prov result crc=0a1b2c3d refused=outbox_pending` | instead of saving, while the outbox holds records |
+| `kumi-prov result crc=0a1b2c3d refused=outbox_unknown` | instead of saving, when the outbox cannot be read |
 | `kumi-prov error bad_checksum` | for each `RequestEvent` except `None` and `Ready`; the text is `to_string(event)` |
 
 `crc` is the CRC-32 field of the request being answered: bytes 7 to 10 of the image

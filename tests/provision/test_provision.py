@@ -557,6 +557,9 @@ class ProvisionTests(unittest.TestCase):
         kept = "the board keeps its old settings"
         for reply, code, lines in (
             (b"refused=outbox_pending", 1, ("the board still holds unsent observations", kept)),
+            (b"refused=outbox_unknown", 1,
+             ("the board cannot tell whether it holds unsent observations", kept)),
+            (b"refused=leaked", 3, ("the board sent an unreadable result", provision.UNKNOWN)),
             (b"profile=invalid store=ok missing=home_id,mode invalid=target", 1,
              ("the board did not accept the settings: profile=invalid store=ok",
               "home_id: missing on the board", "mode: missing on the board",

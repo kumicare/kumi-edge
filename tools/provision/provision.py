@@ -299,13 +299,16 @@ FIELD_LIST = b"(%s(?:,%s)*)" % ((words(FIELDS).replace(b"(", b"(?:"),) * 2)
 READY = re.compile(rb"ready version=([0-9]{1,3}) target=" + words(["esp32", "esp32s3"]))
 RESULT = re.compile(rb"profile=" + words(PROFILE_WORDS) + rb" store=" + words(STORE_WORDS) +
                     rb"(?: missing=" + FIELD_LIST + rb")?(?: invalid=" + FIELD_LIST + rb")?")
+REFUSED = {
+    b"refused=outbox_pending": "the board still holds unsent observations",
+    b"refused=outbox_unknown": "the board cannot tell whether it holds unsent observations",
+}
 
 
 def check_result(text):
     """Raises unless the board stored the settings. `text` answers this very request."""
-    if text == b"refused=outbox_pending":
-        raise Problem("the board still holds unsent observations",
-                      "the board keeps its old settings")
+    if text in REFUSED:
+        raise Problem(REFUSED[text], "the board keeps its old settings")
     result = RESULT.fullmatch(text)
     if not result:
         raise Problem("the board sent an unreadable result", UNKNOWN, code=EXIT_UNKNOWN)
