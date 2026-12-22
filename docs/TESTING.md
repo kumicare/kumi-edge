@@ -21,3 +21,7 @@ The offline suite covers native AD parsing, legacy bridge, comparison logic, coo
 3. Power both boards in the room. Proposed minimum: manually log ten open/close cycles at least five seconds per state. Compare sensor transitions with observations per board, deduplicated DB events, LINE API acceptance and actual phone receipts. Require 20 distinct expected changes, 20 matching notifications, zero extras or gaps. Record late arrivals and receiver-specific misses. No raw evidence on GitHub.
 4. Separately test one receiver offline, reconnect and delayed replay. Require no false current alert from an older event. Report unknown coverage if both receivers fail. Stop on unintended pushes or unexpected duplicates. Disable test publishers before re-enabling the original path.
 5. Record sanitized counts, build SHA, tests skipped and human confirmation in #13. A CI pass, synthetic fixture, matching frame pair, PUBACK or API 200 alone cannot close this gate. One passing sample does not guarantee future delivery.
+
+## Component builds
+
+Run `bash scripts/build_ci.sh esp32` and `bash scripts/build_ci.sh esp32s3`. Each component must supply a tests/NAME/idf_app PlatformIO build with the same two target names. The header-only connectivity module uses tests/ci_connectivity until it has its own harness. These are compile checks, not on-device tests. See [review policy](REVIEW.md).
