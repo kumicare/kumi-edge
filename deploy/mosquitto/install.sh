@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run on kumi as: sudo bash /home/che/kumi-care-deploy/install.sh
 # Never prints generated passwords. First install only; refuses overwrite.
+# Does not start the broker: README.md gives the required order.
 set -euo pipefail
 umask 077
 [[ $EUID -eq 0 ]] || { echo 'Run this installer with sudo.' >&2; exit 1; }
@@ -49,13 +50,12 @@ openssl x509 -req -in "$root/ca/server.csr" -CA "$root/ca/ca.crt" \
 openssl verify -CAfile "$root/ca/ca.crt" -verify_hostname kumi.kumiland.cloud "$root/certs/server.crt"
 
 # Secrets are written directly to files, never shell arguments or output.
-python3 - "$root" "$client_dir" <<'PY'
+python3 - "$root" <<'PY'
 import pathlib, secrets, sys
-root, client = map(pathlib.Path, sys.argv[1:])
-publisher, subscriber = secrets.token_hex(32), secrets.token_hex(32)
-(root / 'config/passwords').write_text(f'door-sensor:{publisher}\ncare-backend:{subscriber}\n')
+root = pathlib.Path(sys.argv[1])
+subscriber = secrets.token_hex(32)
+(root / 'config/passwords').write_text(f'care-backend:{subscriber}\n')
 common = 'MQTT_HOST=kumi.kumiland.cloud\nMQTT_PORT=8883\n'
-(client / 'bridge.env').write_text(common + f'MQTT_USERNAME=door-sensor\nMQTT_PASSWORD={publisher}\nCARE_HOME_ID=main\nCARE_DEVICE_ID=front-door\n')
 (root / 'admin/backend.env').write_text(common + f'MQTT_USERNAME=care-backend\nMQTT_PASSWORD={subscriber}\n')
 # Separate local-only subscriber profile for mosquitto_sub acceptance testing.
 (root / 'admin/mosquitto_sub').write_text(f'-h kumi.kumiland.cloud\n-p 8883\n-u care-backend\n-P {subscriber}\n--cafile /mosquitto/ca.crt\n')
@@ -64,21 +64,17 @@ PY
 docker run --rm --network none --user 0:0 \
   --entrypoint mosquitto_passwd -v "$root/config:/work" "$image" -U /work/passwords
 install -o che -g che -m 644 "$root/ca/ca.crt" "$client_dir/ca.crt"
-chown -R che:che "$client_dir"
-chmod 600 "$client_dir/bridge.env"
 chown -R 1883:1883 "$root/config" "$root/certs" "$root/data"
 chmod 640 "$root/config/"* "$root/certs/"*
+python3 "$source_dir/gateway_account.py" add gateway-a
+python3 "$source_dir/gateway_account.py" add gateway-b
 cd "$root"
 docker compose config --quiet
-docker compose up -d
-sleep 2
-docker inspect --format '{{.State.Status}}' kumi-care-mosquitto
 # Docker host networking does not bypass UFW. Do not enable/reset an inactive
 # firewall (which could disturb existing SSH/LINE); add only the required rule.
 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   ufw allow 8883/tcp comment 'Kumi Care authenticated TLS MQTT'
 fi
 systemctl is-active caddy
-runuser -u che -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user is-active hermes-gateway
-printf '\nInstalled. Credentials are protected under %s (publisher only).\n' "$client_dir"
-printf 'Next: external TLS/auth/ACL smoke test. Server certificate expires in 365 days.\n'
+printf '\nInstalled, not started. Credentials: %s/admin (root only).\n' "$root"
+printf 'Next: follow README.md to start and check the broker. Server certificate expires in 365 days.\n'
