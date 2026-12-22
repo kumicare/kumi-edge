@@ -1,0 +1,107 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "reset-wrap",
+  "description": "Frame counter 255/0 then 0/1 is a wrap because the combined counter advances. A later far-backward combined counter with a new digest is a sensor epoch reset.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a060",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:05:00Z",
+      "monotonicMs": 10000,
+      "rssi": -66,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "16526b6d5291ed95a75b282a6b16f93d33815c42ad03b6be1544cda8745cfdb3",
+        "authenticated": true,
+        "sensorFrameCounter": 255,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b060",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:05:01Z",
+      "monotonicMs": 10100,
+      "rssi": -75,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "8a6834fb07409bacb795a66a6df7f06788d68e8b13b1165ad0caa77b0ac9301e",
+        "authenticated": true,
+        "sensorFrameCounter": 0,
+        "sensorExtendedCounter": 1
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a061",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b2",
+      "bootCounter": 2,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:06:00Z",
+      "monotonicMs": 200,
+      "rssi": -65,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "45fc2033a06176da7a2605b250055eb9911fd0d89418414b9cd8a4d98afc2adf",
+        "authenticated": true,
+        "sensorFrameCounter": 1,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 3,
+    "refreshCount": 0,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "CLOSED",
+      "OPEN",
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:CLOSED:255": [
+        "gateway-a"
+      ],
+      "front-door:0:OPEN:256": [
+        "gateway-b"
+      ],
+      "front-door:1:OPEN:1": [
+        "gateway-a"
+      ]
+    }
+  }
+}

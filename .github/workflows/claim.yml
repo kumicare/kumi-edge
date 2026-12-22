@@ -10,7 +10,7 @@ on:
         description: Worker
         required: true
         type: choice
-        options: [dot, codex, claude, grok]
+        options: [dot, codex, claude, grok, gemini]
 permissions:
   contents: write
   issues: write

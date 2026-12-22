@@ -1,0 +1,100 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "replay",
+  "description": "Gateway A retries the same observationId with an identical payload after a lost PUBACK. The retry is a duplicate reception, not a second transition.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a020",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 4,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:02:00Z",
+      "monotonicMs": 4000,
+      "rssi": -63,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "1f453766414d68164040d2435b4bc4d2e1bb61fdff80c6eec8c310999b224de4",
+        "authenticated": true,
+        "sensorFrameCounter": 30,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a020",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 4,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:02:00Z",
+      "monotonicMs": 4000,
+      "rssi": -63,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "1f453766414d68164040d2435b4bc4d2e1bb61fdff80c6eec8c310999b224de4",
+        "authenticated": true,
+        "sensorFrameCounter": 30,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    },
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000b020",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-b",
+      "bootId": "00000000-0000-4000-8000-00000000b0b1",
+      "bootCounter": 1,
+      "sequence": 4,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "CLOSED",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:02:00Z",
+      "monotonicMs": 3900,
+      "rssi": -73,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "1f453766414d68164040d2435b4bc4d2e1bb61fdff80c6eec8c310999b224de4",
+        "authenticated": true,
+        "sensorFrameCounter": 30,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 1,
+    "refreshCount": 0,
+    "currentState": "CLOSED",
+    "duplicateCount": 1,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "CLOSED"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:CLOSED:30": [
+        "gateway-a",
+        "gateway-b"
+      ]
+    }
+  }
+}

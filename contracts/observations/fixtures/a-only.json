@@ -1,0 +1,53 @@
+{
+  "fixtureVersion": "observation-fixture-v1",
+  "name": "a-only",
+  "description": "Only gateway A heard a synthetic OPEN. The reconciler must form one logical transition without waiting for gateway B.",
+  "deviceId": "front-door",
+  "gateways": [
+    "gateway-a",
+    "gateway-b"
+  ],
+  "observations": [
+    {
+      "contractVersion": "observation-v1",
+      "observationId": "00000000-0000-4000-8000-00000000a001",
+      "deviceId": "front-door",
+      "gatewayId": "gateway-a",
+      "bootId": "00000000-0000-4000-8000-00000000a0b1",
+      "bootCounter": 1,
+      "sequence": 1,
+      "sensorType": "DOOR_CONTACT",
+      "eventType": "OPEN",
+      "clockQuality": "SYNCED",
+      "observedAt": "2026-01-01T00:00:01Z",
+      "monotonicMs": 1200,
+      "rssi": -61,
+      "frameEvidence": {
+        "digestAlg": "SHA-256",
+        "digest": "ce9ea8adf4bbf1e7902f58940fe29ee865f73466869daa07093a9eb7f8256adc",
+        "authenticated": true,
+        "sensorFrameCounter": 10,
+        "sensorExtendedCounter": 0
+      },
+      "source": "SYNTHETIC_OBSERVATION"
+    }
+  ],
+  "expect": {
+    "status": "OK",
+    "logicalTransitionCount": 1,
+    "refreshCount": 0,
+    "currentState": "OPEN",
+    "duplicateCount": 0,
+    "conflictCount": 0,
+    "ambiguousCount": 0,
+    "lateCount": 0,
+    "transitionTypes": [
+      "OPEN"
+    ],
+    "gatewayCoverage": {
+      "front-door:0:OPEN:10": [
+        "gateway-a"
+      ]
+    }
+  }
+}
