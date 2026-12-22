@@ -5,23 +5,39 @@ on:
     - cron: '7,22,37,52 * * * *'
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
+  statuses: read
+  checks: read
 concurrency:
   group: phase-zero-dashboard
   cancel-in-progress: false
 jobs:
   sync:
     if: github.repository == 'kumicare/kumi-edge' && github.ref == 'refs/heads/main'
-    environment: phase-zero-project
+    environment:
+      name: phase-zero-project
+      deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-      - name: Reconcile dashboard
+      # Gets only true or false, never the token.
+      - name: Check setup
+        id: setup
         env:
-          GH_TOKEN: ${{ secrets.PROJECT_SYNC_TOKEN }}
+          READY: ${{ secrets.PROJECT_SYNC_TOKEN != '' }}
         run: |
-          test -n "$GH_TOKEN" || { echo "::error::Configure phase-zero-project per docs/PROJECTS.md"; exit 1; }
-          python3 -I scripts/project_sync.py
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          test "$READY" = true || echo "::notice::Board not synced. PROJECT_SYNC_TOKEN is not set. See docs/PROJECTS.md."
+      # Runs the commit of this workflow run on main, never a PR.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      # The only step that holds the project token.
+      - name: Reconcile dashboard
+        if: steps.setup.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT_SYNC_TOKEN: ${{ secrets.PROJECT_SYNC_TOKEN }}
+        run: python3 -I scripts/project_sync.py
