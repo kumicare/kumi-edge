@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kumi.local/contracts/observations/observation-v1.schema.json",
+  "title": "Care observation v1 dual-receiver door record",
+  "description": "Versioned per-gateway reception record. Lives beside sensor-event v1 and does not replace it. observationId identifies one gateway reception. deviceId identifies the logical sensor. gatewayId identifies the receiver. Frame evidence is a digest, never raw BLE bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion",
+    "observationId",
+    "deviceId",
+    "gatewayId",
+    "bootId",
+    "bootCounter",
+    "sequence",
+    "sensorType",
+    "eventType",
+    "clockQuality",
+    "observedAt",
+    "monotonicMs",
+    "rssi",
+    "frameEvidence",
+    "source"
+  ],
+  "properties": {
+    "contractVersion": {"const": "observation-v1"},
+    "observationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Stable identity of one gateway reception. Retries of the same record reuse this value and the original payload."
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,100}$",
+      "description": "Logical sensor identity. Both receivers report the same deviceId for the same door sensor. This is the v1 deviceId, not the gateway."
+    },
+    "gatewayId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,100}$",
+      "description": "Receiver identity. Each board has a unique gatewayId. Never copy deviceId into this field."
+    },
+    "bootId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identity of the gateway boot that captured the frame. Changes after reboot even when gatewayId stays the same."
+    },
+    "bootCounter": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Persisted gateway boot count. Distinguishes successive boots when read with bootId."
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295,
+      "description": "Per-gateway, per-boot reception sequence. Scoped to (gatewayId, bootId). Not a logical door-transition key."
+    },
+    "sensorType": {"const": "DOOR_CONTACT"},
+    "eventType": {"enum": ["OPEN", "CLOSED", "LEFT_OPEN"]},
+    "clockQuality": {
+      "enum": ["SYNCED", "UNSYNCED", "UNKNOWN"],
+      "description": "SYNCED means observedAt is a trusted UTC reception time. UNSYNCED and UNKNOWN forbid a wall-clock timestamp."
+    },
+    "observedAt": {
+      "description": "Gateway reception time in UTC when clockQuality is SYNCED. Null when the gateway clock is not trusted.",
+      "anyOf": [
+        {"type": "string", "format": "date-time"},
+        {"type": "null"}
+      ]
+    },
+    "monotonicMs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Gateway monotonic milliseconds since this boot. Comparable only within the same (gatewayId, bootId)."
+    },
+    "rssi": {
+      "type": "integer",
+      "minimum": -127,
+      "maximum": 0,
+      "description": "Receiver RSSI in dBm. Diagnostic only. Never a sensor, gateway, or transition identity."
+    },
+    "frameEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "digestAlg",
+        "digest",
+        "authenticated",
+        "sensorFrameCounter",
+        "sensorExtendedCounter"
+      ],
+      "properties": {
+        "digestAlg": {"const": "SHA-256"},
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the authenticated MiBeacon service-data bytes. Raw advertisements, MAC addresses and bindkeys are forbidden."
+        },
+        "authenticated": {
+          "type": "boolean",
+          "description": "True only after AES-CCM verification of the door frame. Unauthenticated evidence cannot create a logical transition."
+        },
+        "sensorFrameCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "MiBeacon 8-bit frame counter. Increments on every advertisement and wraps at 255. Never a global unique identifier."
+        },
+        "sensorExtendedCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215,
+          "description": "High 24 bits of the MiBeacon 32-bit counter. Increments only when sensorFrameCounter overflows. Order frames by sensorExtendedCounter * 256 + sensorFrameCounter."
+        }
+      }
+    },
+    "source": {
+      "enum": ["XIAOMI_BLE", "SYNTHETIC_OBSERVATION"],
+      "description": "SYNTHETIC_OBSERVATION is for offline fixtures only and must never enter care notification rules."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"clockQuality": {"const": "SYNCED"}},
+        "required": ["clockQuality"]
+      },
+      "then": {
+        "properties": {
+          "observedAt": {"type": "string", "format": "date-time"}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"clockQuality": {"enum": ["UNSYNCED", "UNKNOWN"]}},
+        "required": ["clockQuality"]
+      },
+      "then": {
+        "properties": {
+          "observedAt": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "frameEvidence": {
+            "properties": {"authenticated": {"const": false}},
+            "required": ["authenticated"]
+          }
+        },
+        "required": ["frameEvidence"]
+      },
+      "then": {
+        "properties": {
+          "source": {"const": "SYNTHETIC_OBSERVATION"}
+        }
+      }
+    }
+  ]
+}
