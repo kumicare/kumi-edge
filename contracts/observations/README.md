@@ -242,8 +242,9 @@ marks both new transitions late.
 
 After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null). It is known
 again when a frame with the highest counter is accepted whose `SYNCED` time is
-later than the rejected record (its receipt time if it has no trusted time). A
-rejected record is never used to place later records, so it cannot block them.
+later than the rejected record (its receipt time if it has no trusted time). For
+`CONFLICT` it is always the receipt time, because a contradictory record cannot
+prove when it was heard. A rejected record is never used to place later records, so it cannot block them.
 
 **Known limits.** A sensor restart below `RESET_GAP` stays undetected only if the
 board that hears the low counter has not delivered any higher counter of this

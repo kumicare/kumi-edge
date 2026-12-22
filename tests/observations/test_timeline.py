@@ -403,6 +403,22 @@ class TimelineRules(unittest.TestCase):
                 self.assertIsNone(timeline.current_state)
                 self.assertEqual(timeline.accept(first, at(3))[0], "DUPLICATE")
 
+    def test_conflict_is_uncertain_until_its_receipt(self):
+        first = self.record("OPEN", 10, 100)
+        same_digest = self.record("CLOSED", 11, 110)
+        same_digest["frameEvidence"]["digest"] = first["frameEvidence"]["digest"]
+        same_id = copy.deepcopy(first)
+        same_id["rssi"] = -99
+        for conflict in (same_digest, same_id):
+            for seconds, state in ((130, None), (200, None), (201, "CLOSED")):
+                with self.subTest(conflict=conflict["observationId"], seconds=seconds):
+                    timeline, outcomes, _ = feed([
+                        (first, 100), (conflict, 200),
+                        (self.record("CLOSED", 12, seconds), 202),
+                    ])
+                    self.assertEqual(outcomes[1:], ["CONFLICT", "NEW_TRANSITION"])
+                    self.assertEqual(timeline.current_state, state)
+
     def test_late_record_does_not_clear_uncertainty(self):
         timeline, _, _ = feed([
             (self.record("OPEN", 400, 100), 100), (self.record("CLOSED", 900), 101),
