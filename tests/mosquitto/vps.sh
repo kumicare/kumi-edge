@@ -10,10 +10,14 @@ mv() { on_vps mv "$@"; }
 sed() { on_vps sed "$@"; }
 grep() { if [[ ${*: -1} == admin/* ]]; then on_vps grep "$@"; else command grep "$@"; fi; }
 ls() { on_vps ls "$@"; }
+find() { on_vps find "$@"; }
 install() { on_vps install "$@"; }
-test() { if [ "$1" = -e ]; then on_vps test "$@"; else builtin test "$@"; fi; }
+test() { if [[ $1 == -[es] ]]; then on_vps test "$@"; else builtin test "$@"; fi; }
 ss() { [ -z "${SS_FAILS:-}" ] || return 1; command docker exec "$BROKER" netstat -lnt; }
-python3() { [ -z "${CHECK_FAILS:-}" ] || return 1; "$PYTHON" "$TESTS/vps_account.py" "${@:2}"; }
+python3() {
+  [ -z "${CHECK_FAILS:-}" ] && [ "$1 $2" = "-I $root/gateway_account.py" ] || return 1
+  on_vps test -s "$2" && "$PYTHON" "$TESTS/vps_account.py" "${@:3}"
+}
 
 start_broker() {
   command docker start "$BROKER" >/dev/null

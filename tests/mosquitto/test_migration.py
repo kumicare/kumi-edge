@@ -32,11 +32,7 @@ topic read care/v1/home/main/device/+/event
 
 def documented(name):
     readme = (DEPLOY / 'README.md').read_text()
-    return re.search(rf"<!-- test: {name} -->\n```sh\nbash <<'EOF'\n(.*?)^EOF$", readme, re.S | re.M)[1]
-
-
-def without_queue(listing):
-    return [line for line in listing.splitlines() if 'mosquitto.db' not in line and not line.startswith('total ')]
+    return re.search(rf"<!-- test: {name} -->\n```sh\nbash[^\n]* <<'EOF'\n(.*?)^EOF$", readme, re.S | re.M)[1]
 
 
 @skipUnless(IMAGE, 'Broker tests need Docker: set KUMI_MOSQUITTO_IMAGE to a local Mosquitto image')
@@ -54,6 +50,7 @@ class Migration(BrokerFiles):
         }.items():
             (self.root / name).write_text(text)
         (self.root / 'data').mkdir()
+        (self.root / 'compose.yaml').write_text('')  # vps.sh stands for it
 
         name = f'kumi-edge-test-{secrets.token_hex(6)}'
         self.helper, self.center, self.container = f'{name}-vps', f'{name}-center', f'{name}-broker'
@@ -67,9 +64,11 @@ class Migration(BrokerFiles):
                    '--user', '0:0', '--volume', f'{name}:{ROOT}', '--entrypoint', 'sleep', IMAGE, '3600')
             self.addCleanup(docker, 'rm', '--force', '--volumes', container)
         docker('cp', f'{self.root}/.', f'{self.helper}:{ROOT}')
-        self.vps('mkdir -p /home/che/kumi-care-deploy')
-        for file in ('acl', 'mosquitto.conf'):
-            docker('cp', str(DEPLOY / file), f'{self.helper}:/home/che/kumi-care-deploy/')
+        # What the unpack block leaves behind; test_release.py covers that block.
+        self.vps('mkdir -p -m 700 /opt/kumi-care/packages/test')
+        for file in ('acl', 'mosquitto.conf', 'gateway_account.py'):
+            docker('cp', str(DEPLOY / file), f'{self.helper}:/opt/kumi-care/packages/test/')
+        self.vps('chown -R 0:0 /opt/kumi-care/packages')
         self.vps('chown -R 0:0 . && chown -R 1883:1883 config certs data && chmod 640 config/* certs/*')
 
         self.addCleanup(lambda: subprocess.run(['docker', 'rm', '--force', '--volumes', self.container],
@@ -88,7 +87,7 @@ class Migration(BrokerFiles):
 
     def bash(self, script, **environment):
         """Like the operator: the script arrives on standard input."""
-        return subprocess.run(['bash'], input=f'. "$TESTS/vps.sh"\n{script}', text=True,
+        return subprocess.run(['bash', '-s', 'test'], input=f'. "$TESTS/vps.sh"\n{script}', text=True,
                               capture_output=True, env={**self.environment, **environment})
 
     def follow(self, name):
@@ -166,10 +165,31 @@ class Migration(BrokerFiles):
     def test_nothing_changes_while_a_container_still_runs(self):
         before = self.vps('ls -lRn .; cat config/* admin/*')
         for name in ('migrate', 'rollback'):
+            if name == 'rollback':
+                self.vps('mkdir config.before-gateways')
+                before = self.vps('ls -lRn .; cat config/* admin/*')
             result = self.bash(documented(name), STOP_FAILS='1')
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('仍在執行', result.stderr)
+            self.assertIn('執行停止指令，沒有改任何檔案', result.stderr)
             self.assertEqual(self.vps('ls -lRn .; cat config/* admin/*'), before)
+
+    def assert_both_run(self):
+        for container in (self.center, self.container):
+            self.assertNotEqual(docker('ps', '--quiet', '--filter', f'name={container}'), b'')
+
+    def test_a_missing_backup_or_an_old_one_stops_nothing(self):
+        self.assertNotEqual(self.bash(documented('rollback')).returncode, 0)
+        self.assert_both_run()
+        self.vps('mkdir config.before-gateways')
+        self.assertNotEqual(self.bash(documented('migrate')).returncode, 0)
+        self.assert_both_run()
+
+    def test_a_failure_after_the_stop_says_so(self):
+        self.vps('rm config/passwords; mkdir -m 700 config/passwords')  # sed cannot edit a directory
+        result = self.bash(documented('migrate'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('執行停止指令，檔案可能只更新了一部分', result.stderr)
 
     def test_nothing_changes_unless_the_backend_has_one_port(self):
         for edit in ("sed -i '/^MQTT_PORT=/d' admin/backend.env",
@@ -181,9 +201,8 @@ class Migration(BrokerFiles):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('MQTT_PORT', result.stderr)
                 self.assertNotIn(self.backend, result.stdout + result.stderr)
-                after = self.vps('ls -lRn .; cat config/* admin/*')
-                # Stopping the broker may save its queue again.
-                self.assertEqual(without_queue(after), without_queue(before))
+                self.assertEqual(self.vps('ls -lRn .; cat config/* admin/*'), before)
+                self.assert_both_run()
 
     def test_start_stops_the_broker_when_a_listener_is_missing(self):
         # The old configuration has no 8884.

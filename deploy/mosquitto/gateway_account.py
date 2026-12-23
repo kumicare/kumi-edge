@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage the MQTT account of one board. Run on the VPS with sudo.
+"""Manage the MQTT account of one board. Run on the VPS with `sudo python3 -I`.
 
     add      create the account, or repair its ACL rule; keeps an existing password
     rotate   replace the password of an existing account
@@ -8,6 +8,7 @@
 
 Passwords go only to root-only files, never to arguments, output or logs.
 The broker is reloaded if it runs and is never started.
+Refuses to run if anybody but root can change this file or the broker directory.
 """
 import argparse
 import base64
@@ -34,6 +35,27 @@ GATEWAY_ID = re.compile(r'gateway-[a-z0-9-]{1,40}')
 
 class Refused(Exception):
     """Nothing was changed."""
+
+
+def unsafe_path():
+    """The first file or directory that somebody else could change, or None.
+
+    Links count as unsafe, because their mode is always 777. The broker user 1883 has config/,
+    since Mosquitto wants to own these files; its container mounts them read-only.
+    """
+    script, config = Path(os.path.abspath(__file__)), ROOT / 'config'
+    places = [(path, (0,)) for path in (
+        *reversed(script.parents), script, *reversed(ROOT.parents), ROOT, ROOT / '.env',
+        ROOT / 'ca', ROOT / 'ca/ca.crt', ROOT / 'admin', ROOT / 'admin/backend.env', *(ROOT / 'admin').glob('*'))]
+    places += [(path, (0, 1883)) for path in (config, config / 'acl', config / 'passwords')]
+    for path, owners in places:
+        try:
+            info = path.lstat()
+        except OSError:
+            return path
+        if info.st_uid not in owners or info.st_mode & 0o022:
+            return path
+    return None
 
 
 def topic(gateway):
@@ -282,5 +304,7 @@ def main(argv=None):
 if __name__ == '__main__':
     if os.geteuid() != 0:
         sys.exit('Run with sudo.')
+    if unsafe := unsafe_path():
+        sys.exit(f'Refused: {unsafe} is missing, a link, or somebody else can change it.')
     os.umask(0o077)
     sys.exit(main())
