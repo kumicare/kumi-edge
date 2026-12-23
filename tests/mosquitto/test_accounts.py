@@ -5,8 +5,11 @@ import io
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
+import time
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -196,28 +199,106 @@ class AccountScript(TestCase):
             self.refused('add', 'gateway-a')
 
 
-class PasswordTransfer(TestCase):
-    def test_documented_command_keeps_only_the_settings_in_a_private_file(self):
-        """A terminal session mixes the sudo prompt and CR line ends into the output."""
-        command = re.search(r'<!-- test: password -->\n```sh\n(.*?)^```$',
-                            (DEPLOY / 'README.md').read_text(), re.S | re.M)[1]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            make_root(root)
-            (root / '.local').mkdir()
-            self.assertEqual(run(root, 'add', 'gateway-a')[0], 0)
-            expected = (root / 'admin/gateway-a.env').read_bytes()
-            ssh = root / 'ssh'
-            ssh.write_text('#!/bin/sh\n[ "$1 $2" = "-t kumi" ] || exit 1\n'
-                           "printf '[sudo] password for che: \\r\\nSorry, try again.\\r\\n'\n"
-                           f"sed 's/$/\\r/' '{root}/admin/gateway-a.env'\n")
-            ssh.chmod(0o755)
-            printed = subprocess.run(['bash', '-c', command], check=True, capture_output=True, text=True, cwd=root,
-                                     env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'}).stdout
-            copy = root / '.local/gateway-a.env'
-            self.assertEqual(copy.read_bytes(), expected)
-            self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(printed.strip(), '8')
+class FetchAccount(TestCase):
+    """fetch_account.sh with a stand-in for ssh."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.mac = Path(directory.name) / 'mac'
+        vps = Path(directory.name) / 'vps'
+        for path in (vps, self.mac / 'deploy/mosquitto', self.mac / '.local'):
+            path.mkdir(parents=True)
+        shutil.copy(DEPLOY / 'fetch_account.sh', self.mac / 'deploy/mosquitto')
+        make_root(vps)
+        self.assertEqual(run(vps, 'add', 'gateway-a')[0], 0)
+        self.account = (vps / 'admin/gateway-a.env').read_text()
+        self.secret = password(vps, 'gateway-a')
+        self.file = self.mac / '.local/gateway-a.env'
+
+    def fetch(self, body, exit_code=0, gateway='gateway-a'):
+        bin_ = self.mac / 'bin'
+        bin_.mkdir(exist_ok=True)
+        # A terminal session mixes the sudo prompt and CR line ends into the output.
+        sent = '[sudo] password for che: \nSorry, try again.\n' + body
+        (bin_ / 'sent').write_bytes(sent.replace('\n', '\r\n').encode())
+        (bin_ / 'ssh').write_text(
+            f'#!/bin/sh\ntouch "{bin_}/called"\n'
+            '[ "$*" = "-t kumi sudo cat /opt/kumi-care/mosquitto/admin/gateway-a.env" ] || exit 9\n'
+            f'cat "{bin_}/sent"; exit {exit_code}\n')
+        (bin_ / 'ssh').chmod(0o755)
+        result = subprocess.run(['bash', self.mac / 'deploy/mosquitto/fetch_account.sh', gateway],
+                                capture_output=True, text=True, cwd='/',
+                                env={**os.environ, 'PATH': f'{bin_}:{os.environ["PATH"]}'})
+        self.assertNotIn(self.secret[:20], result.stdout + result.stderr)
+        # Nothing but the final file, whatever happened.
+        self.assertLessEqual({path.name for path in (self.mac / '.local').iterdir()}, {'gateway-a.env'})
+        return result.returncode
+
+    def assert_saved(self):
+        self.assertFalse(self.file.is_symlink())
+        self.assertEqual(self.file.read_bytes(), self.account.encode())
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+
+    def test_saves_the_complete_account_in_a_private_file(self):
+        self.assertEqual(self.fetch(self.account), 0)
+        self.assert_saved()
+
+    def test_replaces_an_open_file_or_a_link(self):
+        self.file.write_text('old')
+        self.file.chmod(0o644)
+        self.assertEqual(self.fetch(self.account), 0)
+        self.assert_saved()
+        self.file.unlink()
+        other = self.mac / 'other'
+        other.write_text('other')
+        other.chmod(0o666)
+        self.file.symlink_to(other)
+        self.assertEqual(self.fetch(self.account), 0)
+        self.assert_saved()
+        self.assertEqual(other.read_text(), 'other')
+
+    def test_a_failure_keeps_the_previous_file_and_leaves_no_new_one(self):
+        lines = self.account.splitlines(keepends=True)
+        short = self.account.replace(self.secret, self.secret[:-1])
+        cases = [('', 1), ('', 0), (self.account, 255), (short, 0), (self.account[20:], 0), (self.account[:-3], 0),
+                 (self.account + lines[0], 0), (self.account.replace('gateway-a', 'gateway-b'), 0),
+                 *((''.join(lines[:i] + lines[i + 1:]), 0) for i in range(8)),
+                 (self.account.replace('CARE_HOME_ID=main', 'CARE_HOME_ID='), 0)]
+        for before in (None, 'good'):
+            for body, code in cases:
+                with self.subTest(before=before, body=body.replace(self.secret[:-1], '...'), code=code):
+                    if before:
+                        self.file.write_text(before)
+                    self.assertNotEqual(self.fetch(body, code), 0)
+                    self.assertEqual(self.file.read_text() if self.file.exists() else None, before)
+
+    def test_an_interruption_keeps_the_previous_file(self):
+        self.assertEqual(self.fetch(self.account), 0)
+        ssh = self.mac / 'bin/ssh'
+        ssh.write_text(f'#!/bin/sh\ncat "{self.mac}/bin/sent"; touch "{self.mac}/started"; exec sleep 30\n')
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number):
+                process = subprocess.Popen(
+                    ['bash', self.mac / 'deploy/mosquitto/fetch_account.sh', 'gateway-a'], start_new_session=True,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    # A background job of a script inherits an ignored SIGINT.
+                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+                    env={**os.environ, 'PATH': f'{self.mac}/bin:{os.environ["PATH"]}'})
+                while not (self.mac / 'started').exists():
+                    time.sleep(0.05)
+                os.killpg(process.pid, number)
+                self.assertNotEqual(process.wait(10), 0)
+                self.assert_saved()
+                self.assertEqual([path.name for path in (self.mac / '.local').iterdir()], ['gateway-a.env'])
+                (self.mac / 'started').unlink()
+
+    def test_refuses_a_directory_and_a_bad_name(self):
+        self.assertNotEqual(self.fetch(self.account, gateway='x; true'), 0)
+        self.assertFalse((self.mac / 'bin/called').exists())
+        self.file.mkdir()
+        self.assertNotEqual(self.fetch(self.account), 0)
+        self.assertEqual(list(self.file.iterdir()), [])
 
 
 class AclInspection(TestCase):

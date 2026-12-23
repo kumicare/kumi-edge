@@ -31,7 +31,7 @@ for name in docker apt-get systemctl ss; do
   printf '#!/bin/sh\necho "%s $*" >> /fake/log\n' "$name" > "/fake/bin/$name"
 done
 cat >> /fake/bin/docker <<'EOF'
-case "$1 $2" in 'image inspect') echo eclipse-mosquitto@sha256:0 ;; esac
+case "$1 $2" in 'image inspect') echo eclipse-mosquitto@sha256:0 ;; 'ps --format') cat /fake/running ;; esac
 EOF
 chmod 755 /fake/bin/*
 # Modules that somebody else planted where the operator happens to stand.
@@ -41,6 +41,7 @@ done
 chown -R 1000:1000 /home/che /evil
 chmod 755 /home/che
 : > /fake/log
+: > /fake/running
 '''
 SNAPSHOT = ('cd /opt && find kumi-care -printf "%p %U:%G %m %l\\n" | sort; '
             'find kumi-care -type f | sort | xargs -r sha256sum; cat /fake/log')
@@ -110,8 +111,19 @@ class Release(TestCase):
 
     def existing_broker(self):
         """The least that the migration block looks at."""
-        self.ok(f'mkdir -p {ROOT}/config {ROOT}/admin {ROOT}/data; '
-                f'echo MQTT_PORT=8883 > {ROOT}/admin/backend.env; : > {ROOT}/.env; chown 1883 {ROOT}/config')
+        self.ok(f'mkdir -p {ROOT} && cd {ROOT} && mkdir config admin data certs ca && '
+                'echo MQTT_PORT=8883 > admin/backend.env && touch .env compose.yaml admin/gateway-a.env ca/ca.crt '
+                'config/acl config/mosquitto.conf config/passwords certs/server.crt data/mosquitto.db && '
+                'chmod 666 data/mosquitto.db && chown -R 1883:1883 config certs data')
+
+    def child_changes(self, files):
+        """A file that others can write, that belongs to them, or that is a link."""
+        for file in files:
+            path = f'{ROOT}/{file}'
+            yield f'chmod o+w {path}'
+            yield f'chmod g+w {path}'
+            yield f'chown 1000 {path}'
+            yield f'mv {path} /home/che/moved && ln -s /home/che/moved {path}'
 
     @contextlib.contextmanager
     def changed(self, change):
@@ -120,7 +132,7 @@ class Release(TestCase):
         with self.subTest(change=change):
             yield
         self.ok('rm -r /opt/kumi-care && mv /good /opt/kumi-care; chown 0:0 /opt; '
-                'for left in package admin; do [ ! -e /home/che/$left ] || rm -r /home/che/$left; done')
+                'for left in package admin moved; do [ ! -e /home/che/$left ] || rm -r /home/che/$left; done')
 
     def tampered(self, package):
         """Every way in which somebody else could change what root runs or reads."""
@@ -163,9 +175,13 @@ class Release(TestCase):
         self.refused(f"hash=''\n{block('migrate')}")
         for _ in self.tampered(package):
             self.refused(migrate, '沒有改任何檔案')
-        for change in (f'chmod o+w {ROOT}', f'chown 1000 {ROOT}/admin', f'chmod g+w {ROOT}/.env', f'rm {ROOT}/.env',
-                       f'chown 1000 {ROOT}/config', f'chmod g+w {ROOT}/config',
-                       f'mv {ROOT}/admin /home/che/admin && ln -s /home/che/admin {ROOT}/admin'):
+        files = ('compose.yaml', '.env', 'admin', 'admin/backend.env', 'admin/gateway-a.env', 'ca', 'config',
+                 'config/acl', 'config/mosquitto.conf', 'config/passwords', 'certs', 'certs/server.crt', 'data')
+        for change in (f'chmod o+w {ROOT}', *(f'rm {ROOT}/{file}' for file in (
+                           '.env', 'compose.yaml', 'admin/backend.env', 'config/passwords')),
+                       f'mkdir {ROOT}/config.before-gateways', f'mkdir {ROOT}/data.before-gateways',
+                       f'echo MQTT_PORT=8883 >> {ROOT}/admin/backend.env', f': > {ROOT}/admin/backend.env',
+                       *self.child_changes(files)):
             with self.changed(change):
                 self.refused(migrate, '沒有改任何檔案')
         # The good files get past the check: the first thing that then happens is the stop.
@@ -208,12 +224,11 @@ class Release(TestCase):
     def test_account_script_refuses_what_somebody_else_can_change(self):
         self.install()
         script = f'{ROOT}/gateway_account.py'
-        for change in (f'chmod o+w {script}', f'chown 1000 {script}', f'chmod o+w {ROOT}', 'chmod o+w /opt/kumi-care',
-                       f'chmod g+w {ROOT}/admin', f'chown 1000 {ROOT}/.env', f'chown 1000 {ROOT}/config',
-                       f'mv {ROOT}/admin /home/che/admin && ln -s /home/che/admin {ROOT}/admin',
-                       f'mv {ROOT}/.env /home/che/ && ln -s /home/che/.env {ROOT}/.env',
-                       f'mv {script} /home/che/ && ln -s /home/che/gateway_account.py {script}',
-                       f'rm {ROOT}/.env'):
+        files = ('gateway_account.py', '.env', 'admin', 'admin/backend.env', 'admin/gateway-a.env', 'ca/ca.crt',
+                 'config', 'config/acl', 'config/passwords')
+        for change in (f'chmod o+w {ROOT}', 'chmod o+w /opt/kumi-care', f'rm {ROOT}/.env',
+                       f'rm {ROOT}/config/passwords; ln -s {ROOT}/ca/ca.key {ROOT}/config/passwords',
+                       *self.child_changes(files)):
             with self.changed(change):
                 for action in ('add', 'rotate', 'revoke', 'check'):
                     self.refused(f'python3 -I {script} {action} gateway-a', 'Refused')
@@ -221,3 +236,29 @@ class Release(TestCase):
         self.refused('python3 -I /home/che/gateway_account.py add gateway-a', 'Refused')
         code, _ = self.bash('python3 -I /home/che/gateway_account.py add gateway-a', user='1000:1000')
         self.assertNotEqual(code, 0)
+
+    def test_certificate_renewal(self):
+        self.install()
+        renew = block('renew')
+        old = self.ok(f'cat {ROOT}/certs/server.crt')
+        # Links that the broker user could plant in its own directory.
+        self.ok('echo canary > /root/canary; for name in server.crt.next server.crt.previous; do '
+                f'ln -s /root/canary {ROOT}/certs/$name; done; chown -h 1883 {ROOT}/certs/server.crt.*')
+        for running in ('caddy', 'kumi-care-mosquitto'):
+            self.ok(f': > /fake/log; echo {running} > /fake/running')
+            before = self.ok(f'cat {ROOT}/certs/server.crt')
+            self.ok(renew)
+            self.assertNotEqual(self.ok(f'cat {ROOT}/certs/server.crt'), before)
+            self.assertEqual(self.ok(f'cat {ROOT}/ca/server.crt.previous'), before)
+            self.assertEqual('--signal HUP' in self.ok('cat /fake/log'), running == 'kumi-care-mosquitto')
+        self.assertNotEqual(before, old)
+        self.assertEqual(self.ok(f'stat -c "%u:%g %a %F" {ROOT}/certs/server.crt'), '1883:1883 640 regular file\n')
+        self.assertEqual(self.ok('cat /root/canary; stat -c "%u %a" /root/canary'), 'canary\n0 644\n')
+        # A certificate for another name never replaces the current one, nor does a link.
+        before = self.ok(f'cat {ROOT}/certs/server.crt')
+        self.ok(f'cp {ROOT}/ca/server.ext /good-ext; echo subjectAltName=DNS:wrong > {ROOT}/ca/server.ext')
+        self.assertNotEqual(self.bash(renew)[0], 0)
+        self.assertEqual(self.ok(f'cat {ROOT}/certs/server.crt'), before)
+        self.ok(f'cp /good-ext {ROOT}/ca/server.ext; ln -sf /root/canary {ROOT}/certs/server.crt')
+        self.assertNotEqual(self.bash(renew)[0], 0)
+        self.assertEqual(self.ok('cat /root/canary'), 'canary\n')

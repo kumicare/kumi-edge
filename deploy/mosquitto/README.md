@@ -12,6 +12,7 @@
 | acl                 | 每塊板子只寫自己的 topic，後端只讀                    |
 | gateway_account.py  | 新增、輪替、撤銷、檢查板子帳號                        |
 | build_release.sh    | 在 Mac 打包要放到 VPS 的檔案，並印出 SHA-256          |
+| fetch_account.sh    | 在 Mac 取得一塊板子的帳號，存到 `.local/`             |
 | install.sh          | 全新 VPS 初次安裝；遇既有資料拒絕覆蓋；不啟動 broker  |
 
 其他程式和 `che` 使用同一個帳號，所以 **root 不執行、也不讀取 `/home/che` 內未經核對的檔案**。唯一的例外是
@@ -105,14 +106,12 @@ python3 -I /opt/kumi-care/mosquitto/gateway_account.py check gateway-a gateway-b
 在 Mac 的 kumi-edge 目錄執行。指令只含檔案路徑，密碼不會進入 shell history，也不會在 VPS 的 `/home/che`
 留下副本：
 
-<!-- test: password -->
 ```sh
-(umask 077; ssh -t kumi 'sudo cat /opt/kumi-care/mosquitto/admin/gateway-a.env' |
-  tr -d '\r' | grep -E '^(MQTT|CARE)_[A-Z_]+=' > .local/gateway-a.env)
-grep -c = .local/gateway-a.env   # 必須是 8
+bash deploy/mosquitto/fetch_account.sh gateway-a
 ```
 
-畫面不會顯示 sudo 的提示，連線後直接輸入 `che` 的密碼再按 Enter。不是 8 就重做一次。
+畫面不會顯示 sudo 的提示，直接輸入 `che` 的密碼再按 Enter。內容完整才會寫入 `.local/gateway-a.env`（權限 600）；
+失敗時會說明原因，原有的檔案不變。
 
 讓設定工具直接讀 `.local/gateway-a.env`。如果工具要求貼上密碼，用剪貼簿，不要打在指令裡：
 
@@ -171,12 +170,13 @@ EOF
 bash -s "$hash" <<'EOF'
 set -eu
 files=/opt/kumi-care/packages/$1
-broker=/opt/kumi-care/mosquitto
-# 連結的權限一律是 777，所以也會被拒絕。config 屬於 broker 的使用者 1883
-unsafe=$(find / /opt /opt/kumi-care /opt/kumi-care/packages "$broker" "$broker/admin" "$broker/.env" \
-    -maxdepth 0 \( ! -user root -o -perm /022 \) &&
-  find "$files" \( ! -user root -o -perm /022 \) &&
-  find "$broker/config" -maxdepth 0 \( ! -user root ! -user 1883 -o -perm /022 \)) ||
+cd /opt/kumi-care/mosquitto
+# 連結的權限一律是 777，所以也會被拒絕。config、certs、data 屬於 broker 的使用者 1883
+unsafe=$(find / /opt /opt/kumi-care /opt/kumi-care/packages . -maxdepth 0 \( ! -user root -o -perm /022 \) &&
+  find "$files" compose.yaml .env ca admin admin/backend.env \( ! -user root -o -perm /022 \) &&
+  find config config/acl config/mosquitto.conf config/passwords certs \
+    \( ! -user root ! -user 1883 -o -perm /022 \) &&
+  find data -maxdepth 0 \( ! -user root ! -user 1883 -o -perm /022 \)) ||
   { echo '停止：缺少上列檔案或目錄，沒有改任何檔案。' >&2; exit 1; }
 if test -n "$unsafe"; then
   printf '停止：非 root 可以修改下列項目，沒有改任何檔案。\n%s\n' "$unsafe" >&2; exit 1
@@ -184,19 +184,22 @@ fi
 for file in acl mosquitto.conf gateway_account.py; do
   test -s "$files/$file" || { echo "停止：缺少 $files/$file，沒有改任何檔案。" >&2; exit 1; }
 done
-cd /opt/kumi-care/mosquitto
-docker stop kumi-center || true
-docker compose stop
-running=$(docker ps --format '{{.Names}}')
-if printf '%s\n' "$running" | grep -qxE 'kumi-center|kumi-care-mosquitto'; then
-  echo '停止：kumi-center 或 broker 仍在執行，沒有改任何檔案。' >&2; exit 1
-fi
 if test -e config.before-gateways || test -e data.before-gateways; then
   echo '停止：已有備份，先確認上次做到哪一步。沒有改任何檔案。' >&2; exit 1
 fi
 if test "$(grep -c '^MQTT_PORT=' admin/backend.env)" != 1; then
   echo '停止：admin/backend.env 必須剛好有一行 MQTT_PORT。沒有改任何檔案。' >&2; exit 1
 fi
+# 從這裡開始，失敗時服務已經停止
+changed='沒有改任何檔案'
+trap '[ "$?" = 0 ] || echo "停止：已對 kumi-center 與 broker 執行停止指令，$changed。先確認狀態。" >&2' EXIT
+docker stop kumi-center || true
+docker compose stop
+running=$(docker ps --format '{{.Names}}')
+if printf '%s\n' "$running" | grep -qxE 'kumi-center|kumi-care-mosquitto'; then
+  echo 'kumi-center 或 broker 仍在執行。' >&2; exit 1
+fi
+changed='檔案可能只更新了一部分，備份是 *.before-gateways'
 cp -a config config.before-gateways
 cp -p admin/backend.env admin/backend.env.before-gateways
 mv data data.before-gateways
@@ -268,15 +271,19 @@ bash "/opt/kumi-care/packages/$hash/install.sh"
 bash <<'EOF'
 set -eu
 cd /opt/kumi-care/mosquitto
+if test -e config.gateways || ! test -e config.before-gateways; then
+  echo '停止：沒有備份，或已經回退過。沒有改任何檔案。' >&2; exit 1
+fi
+# 從這裡開始，失敗時服務已經停止
+changed='沒有改任何檔案'
+trap '[ "$?" = 0 ] || echo "停止：已對 kumi-center 與 broker 執行停止指令，$changed。先確認狀態。" >&2' EXIT
 docker stop kumi-center || true
 docker compose stop
 running=$(docker ps --format '{{.Names}}')
 if printf '%s\n' "$running" | grep -qxE 'kumi-center|kumi-care-mosquitto'; then
-  echo '停止：kumi-center 或 broker 仍在執行，沒有改任何檔案。' >&2; exit 1
+  echo 'kumi-center 或 broker 仍在執行。' >&2; exit 1
 fi
-if test -e config.gateways || ! test -e config.before-gateways; then
-  echo '停止：沒有備份，或已經回退過。沒有改任何檔案。' >&2; exit 1
-fi
+changed='檔案可能只回退了一部分'
 cp -a config.before-gateways config.restored
 mv config config.gateways
 mv config.restored config
@@ -298,20 +305,24 @@ EOF
 
 ## 更新 server 憑證
 
-到期：**2027-10-01 02:33:23 UTC**。CA 有效期 10 年，leaf 365 天，沒有自動續期。用原 CA 重簽同一把 key，板子不用改。以 root 執行：
+到期：**2027-10-01 02:33:23 UTC**。CA 有效期 10 年，leaf 365 天，沒有自動續期。用原 CA 重簽同一把 key，板子不用改。以 root 執行。
+新憑證先寫在只有 root 能改的 `ca/`，因為 `certs/` 屬於 broker 的使用者：
 
+<!-- test: renew -->
 ```sh
 bash <<'EOF'
 set -eu
 umask 077
 cd /opt/kumi-care/mosquitto
 openssl x509 -req -in ca/server.csr -CA ca/ca.crt -CAkey ca/ca.key -CAcreateserial \
-  -days 365 -sha256 -extfile ca/server.ext -out certs/server.crt.next
-openssl verify -CAfile ca/ca.crt -verify_hostname kumi.kumiland.cloud certs/server.crt.next
-chown 1883:1883 certs/server.crt.next
-chmod 640 certs/server.crt.next
-cp -p certs/server.crt certs/server.crt.previous
-mv certs/server.crt.next certs/server.crt
+  -days 365 -sha256 -extfile ca/server.ext -out ca/server.crt.next
+openssl verify -CAfile ca/ca.crt -verify_hostname kumi.kumiland.cloud ca/server.crt.next
+if test -L certs/server.crt; then
+  echo '停止：certs/server.crt 是連結，沒有更新憑證。' >&2; exit 1
+fi
+cp -p certs/server.crt ca/server.crt.previous
+install -T -o 1883 -g 1883 -m 640 ca/server.crt.next certs/server.crt
+rm ca/server.crt.next
 running=$(docker ps --format '{{.Names}}')
 if printf '%s\n' "$running" | grep -qx kumi-care-mosquitto; then
   docker kill --signal HUP kumi-care-mosquitto
@@ -328,7 +339,12 @@ openssl s_client -connect kumi.kumiland.cloud:8883 -servername kumi.kumiland.clo
   openssl x509 -noout -enddate
 ```
 
-若新憑證有問題，把 `server.crt.previous` 移回 `server.crt`，再送一次 SIGHUP。
+若新憑證有問題，在 broker 目錄放回舊憑證，再送一次 SIGHUP：
+
+```sh
+install -T -o 1883 -g 1883 -m 640 ca/server.crt.previous certs/server.crt
+docker kill --signal HUP kumi-care-mosquitto
+```
 
 ## 測試
 

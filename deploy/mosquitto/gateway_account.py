@@ -37,17 +37,25 @@ class Refused(Exception):
     """Nothing was changed."""
 
 
-def trusted(path, owners=(0,)):
-    """One of the owners has the path, root every directory above it, and nobody else may write.
+def unsafe_path():
+    """The first file or directory that somebody else could change, or None.
 
-    This also refuses links, because the mode of a link is always 777.
+    Links count as unsafe, because their mode is always 777. The broker user 1883 has config/,
+    since Mosquitto wants to own these files; its container mounts them read-only.
     """
-    path = Path(os.path.abspath(path))
-    try:
-        places = [(path.lstat(), owners)] + [(parent.lstat(), (0,)) for parent in path.parents]
-    except OSError:
-        return False
-    return all(info.st_uid in allowed and not info.st_mode & 0o022 for info, allowed in places)
+    script, config = Path(os.path.abspath(__file__)), ROOT / 'config'
+    places = [(path, (0,)) for path in (
+        *reversed(script.parents), script, *reversed(ROOT.parents), ROOT, ROOT / '.env',
+        ROOT / 'ca', ROOT / 'ca/ca.crt', ROOT / 'admin', ROOT / 'admin/backend.env', *(ROOT / 'admin').glob('*'))]
+    places += [(path, (0, 1883)) for path in (config, config / 'acl', config / 'passwords')]
+    for path, owners in places:
+        try:
+            info = path.lstat()
+        except OSError:
+            return path
+        if info.st_uid not in owners or info.st_mode & 0o022:
+            return path
+    return None
 
 
 def topic(gateway):
@@ -296,10 +304,7 @@ def main(argv=None):
 if __name__ == '__main__':
     if os.geteuid() != 0:
         sys.exit('Run with sudo.')
-    # The broker user 1883 has config/, which is read-only in its container.
-    for place, allowed in ((__file__, (0,)), (ROOT / 'admin', (0,)), (ROOT / '.env', (0,)),
-                           (ROOT / 'config', (0, 1883))):
-        if not trusted(place, allowed):
-            sys.exit(f'Refused: {place} is missing, a link, or somebody else can change it.')
+    if unsafe := unsafe_path():
+        sys.exit(f'Refused: {unsafe} is missing, a link, or somebody else can change it.')
     os.umask(0o077)
     sys.exit(main())
