@@ -35,6 +35,16 @@ class Coordination(TestCase):
                 agent.claim(4, "dot")
             self.assertEqual(api.call_count, 1)
 
+    def test_milestone_change_during_claim_stops_before_assignment(self):
+        for milestone in ({"number": agent.MILESTONE + 1}, None):
+            with patch.object(agent, "api", side_effect=[
+                self.item, dict(state="closed", state_reason="completed"), {"object": {"sha": "base"}}, {},
+                dict(self.item, milestone=milestone)
+            ]) as api, self.assertRaisesRegex(SystemExit, "reconcile"):
+                agent.claim(4, "dot")
+            self.assertEqual(api.call_count, 5)
+            self.assertNotIn("PATCH", [arg for call in api.call_args_list for arg in call.args])
+
     def test_prerequisite_not_completed(self):
         with patch.object(agent, "api", return_value=dict(state="closed", state_reason="not_planned")):
             self.assertFalse(agent.unblocked(self.item))

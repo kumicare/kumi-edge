@@ -67,11 +67,14 @@ def validate_owner(item, owner):
             "Inactive or mismatched owner")
 
 
+def claimable(item):
+    return "state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == MILESTONE
+
+
 def claim(n, agent):
     item = api(f"issues/{n}")
     eligible(item)
-    require("state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == MILESTONE,
-            f"Not a ready issue of milestone {MILESTONE}")
+    require(claimable(item), f"Not a ready issue of milestone {MILESTONE}")
     require(field(item["body"], "Scope"), "Missing scope")
     require(unblocked(item), "Dependencies incomplete")
     sha = api("git/ref/heads/main")["object"]["sha"]
@@ -85,7 +88,7 @@ def claim(n, agent):
     print("Reserved", branch, owner, flush=True)
     item = api(f"issues/{n}")
     eligible(item)
-    require("state:ready" in labels(item), "State changed. Ask maintainer to reconcile.")
+    require(claimable(item), "State or milestone changed. Ask maintainer to reconcile the reserved branch.")
     validate_owner(update(item, "claimed", agent, owner), owner)
     print("Claim confirmed. Use a clean checkout of", branch)
 
