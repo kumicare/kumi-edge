@@ -11,8 +11,6 @@ import uuid
 
 REPO = "kumicare/kumi-edge"
 LOGIN = "yoooche"
-# The active milestone. scripts/project_sync.py reads the same file.
-MILESTONE = int((Path(__file__).resolve().parent / "milestone.txt").read_text())
 AGENTS = ("codex", "dot", "claude", "grok", "gemini")
 
 
@@ -67,14 +65,11 @@ def validate_owner(item, owner):
             "Inactive or mismatched owner")
 
 
-def claimable(item):
-    return "state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == MILESTONE
-
-
 def claim(n, agent):
     item = api(f"issues/{n}")
     eligible(item)
-    require(claimable(item), f"Not a ready issue of milestone {MILESTONE}")
+    require("state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == 1,
+            "Not a ready Phase 0 issue")
     require(field(item["body"], "Scope"), "Missing scope")
     require(unblocked(item), "Dependencies incomplete")
     sha = api("git/ref/heads/main")["object"]["sha"]
@@ -88,7 +83,7 @@ def claim(n, agent):
     print("Reserved", branch, owner, flush=True)
     item = api(f"issues/{n}")
     eligible(item)
-    require(claimable(item), "State or milestone changed. Ask maintainer to reconcile the reserved branch.")
+    require("state:ready" in labels(item), "State changed. Ask maintainer to reconcile.")
     validate_owner(update(item, "claimed", agent, owner), owner)
     print("Claim confirmed. Use a clean checkout of", branch)
 
@@ -122,7 +117,7 @@ def check():
 
 def maintain():
     cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
-    for item in api(f"issues?milestone={MILESTONE}&state=all&per_page=100"):
+    for item in api("issues?milestone=1&state=all&per_page=100"):
         tags = labels(item)
         if "pull_request" in item or "workflow-test" in tags:
             continue
