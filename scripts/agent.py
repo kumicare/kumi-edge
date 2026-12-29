@@ -67,8 +67,12 @@ def validate_owner(item, owner):
             "Inactive or mismatched owner")
 
 
+def in_milestone(item):
+    return (item.get("milestone") or {}).get("number") == MILESTONE
+
+
 def claimable(item):
-    return "state:ready" in labels(item) and (item.get("milestone") or {}).get("number") == MILESTONE
+    return "state:ready" in labels(item) and in_milestone(item)
 
 
 def claim(n, agent):
@@ -89,7 +93,10 @@ def claim(n, agent):
     item = api(f"issues/{n}")
     eligible(item)
     require(claimable(item), "State or milestone changed. Ask maintainer to reconcile the reserved branch.")
-    validate_owner(update(item, "claimed", agent, owner), owner)
+    item = update(item, "claimed", agent, owner)
+    # The update keeps a milestone that somebody changed after the read above.
+    require(in_milestone(item), f"Milestone changed. Ask maintainer to reconcile {branch} and the assignment {owner}.")
+    validate_owner(item, owner)
     print("Claim confirmed. Use a clean checkout of", branch)
 
 
