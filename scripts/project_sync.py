@@ -1,11 +1,14 @@
-"""Reconcile the private Phase 0 Project from GitHub metadata only."""
+"""Reconcile the private GitHub Project of the active milestone from GitHub metadata only."""
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
 REPO = "kumicare/kumi-edge"
 PROJECT = "PVT_kwDOFAv9mc4Bwts3"
+# The active milestone. scripts/agent.py reads the same file. No import, because python -I skips scripts/.
+MILESTONE = int((Path(__file__).resolve().parent / "milestone.txt").read_text())
 ROLES = {"dot": "Dot", "codex": "Codex", "claude": "Claude Code", "grok": "Grok Bot",
          "gemini": "Gemini"}
 # Status texts written by scripts/review.py.
@@ -37,7 +40,7 @@ query {
 WORK = """
 query {
   repository(owner:"kumicare", name:"kumi-edge") {
-    milestone(number:1) { issues(first:100) {totalCount nodes {
+    milestone(number:MILESTONE) { issues(first:100) {totalCount nodes {
       id number state stateReason labels(first:40){totalCount nodes{name}}
     }} }
     pullRequests(first:50, states:OPEN) {totalCount nodes {
@@ -50,7 +53,7 @@ query {
     }}
   }
 }
-"""
+""".replace("number:MILESTONE", f"number:{MILESTONE}")
 
 
 def gh(*args, data=None, project=False):
@@ -90,7 +93,7 @@ def behind(pr):
 
 def rows(connection):
     if connection["totalCount"] != len(connection["nodes"]):
-        raise ValueError("Phase 0 query limit exceeded")
+        raise ValueError("Query limit exceeded")
     return connection["nodes"]
 
 

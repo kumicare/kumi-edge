@@ -10,7 +10,7 @@ from unittest import TestCase, mock, skipUnless
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from agent import AGENTS
+from agent import AGENTS, MILESTONE
 import project_sync
 from project_sync import ROLES, gh, role, rows, stage, sync
 
@@ -173,6 +173,18 @@ class Sync(TestCase):
         self.assertNotIn('itemId:"P2"', edits)
         for value in ("Claude Code", "Grok Bot", "PR #7 · 更新 main；需重新 Review"):
             self.assertIn(json.dumps(value), edits)
+
+    def test_reads_the_milestone_that_agents_can_claim(self):
+        fake = FakeGitHub([self.issue(1, "dot")], [], [])
+        self.run_sync(fake)
+        work = next(query for query, _ in fake.calls if "repository(" in query)
+        self.assertIn(f"milestone(number:{MILESTONE})", work)
+
+    def test_runs_isolated_like_the_workflow(self):
+        code = ("import runpy; "
+                f"print(runpy.run_path({str(ROOT / 'scripts/project_sync.py')!r})['MILESTONE'])")
+        result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual((result.stdout.strip(), result.stderr), (str(MILESTONE), ""))
 
     def test_never_writes_to_a_public_or_unknown_board(self):
         for change in (dict(public=True), dict(id="other")):
