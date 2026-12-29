@@ -236,9 +236,16 @@ higher counter that was heard later: by `sequence` of the same board and boot, o
 because both are `SYNCED` and the new record is not later. Otherwise it is
 `AMBIGUOUS`. An `UNSYNCED` record from the other board never has this evidence.
 
-A transition ID never changes and is never removed. Only a new transition may
+A transition ID never changes and is never reused. Only a new transition may
 create a notification. It is late if a newer frame was already stored; a split
 marks both new transitions late.
+
+**Retention.** The center may remove a transition together with its frames and
+observations after its retention period, but never the current transition. It
+keeps the epoch, counter, digest and `eventType` of each removed frame, so that a
+late record without a trusted time is still judged against them. A record that
+repeats a removed frame is acknowledged but not stored. It changes no state and
+creates no notification.
 
 After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null). It is known
 again when a frame with the highest counter is accepted whose `SYNCED` time is
