@@ -4,7 +4,7 @@ A clean clone of kumicare/kumi-edge is sufficient. Use gh CLI with the maintaine
 
 ## Claim first
 
-1. Read AGENTS.md, [roadmap](ROADMAP.md) and [tests](TESTING.md). Run `gh issue list -R kumicare/kumi-edge --label state:ready --label cloud`. Check dependencies, scope, active PRs and blockers. Never take a task with an assignee, branch, session or overlapping path. No ready task means stop.
+1. Read AGENTS.md, [roadmap](ROADMAP.md) and [tests](TESTING.md). Run `gh issue list -R kumicare/kumi-edge --label state:ready --label cloud`. Only issues of the milestone in `scripts/milestone.txt` can be claimed. Check dependencies, scope, active PRs and blockers. Never take a task with an assignee, branch, session or overlapping path. No ready task means stop.
 2. From a clean updated main run `python3 scripts/agent.py claim 4 dot` with the actual number and one of codex, claude, dot, grok, gemini. Alternatively use **Actions → Claim Phase 0 issue** on main. Do not run both. A unique session is printed. A successful run creates the remote branch, assigns yoooche and writes the agent label and Owner line. If the command fails, do not edit, adopt another session or delete the branch. A reservation without metadata needs human reconciliation.
 3. Verify the exact Owner in the issue against your successful command or run. Fetch the branch and use a clean checkout. Example for #4:
 ```sh

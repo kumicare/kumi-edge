@@ -1,6 +1,6 @@
-# Phase 0 dashboard
+# Project dashboard
 
-Open the [board](https://github.com/orgs/kumicare/projects/1/views/1) or [agent table](https://github.com/orgs/kumicare/projects/1/views/2). One row is one milestone 1 issue, excluding workflow-test. Its PR is the open one from this repository's `agent/<issue>` branch. The `agent:` and `review:` labels supply the names.
+Open the [board](https://github.com/orgs/kumicare/projects/1/views/1) or [agent table](https://github.com/orgs/kumicare/projects/1/views/2). One row is one issue of the active milestone, excluding workflow-test. The active milestone is the number in [scripts/milestone.txt](../scripts/milestone.txt). [agent.py](../scripts/agent.py) uses the same number for claims and the queue. Change it in one PR when a phase starts. Rows of earlier milestones stay on the board but are no longer updated. Its PR is the open one from this repository's `agent/<issue>` branch. The `agent:` and `review:` labels supply the names.
 
 The sync adds missing rows and updates Status, 開發 Agent, 審查 Agent and 進度摘要. It never deletes, archives or edits issues. Remove obsolete rows by hand. It stops when a result is incomplete (100 issues, 100 project items, 50 open PRs). Keep the project private and keep the field names and options.
 
