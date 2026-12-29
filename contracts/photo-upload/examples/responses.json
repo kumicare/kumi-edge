@@ -1,0 +1,23 @@
+{
+  "200": "done",
+  "201": "done",
+  "400": "drop",
+  "401": "drop",
+  "403": "drop",
+  "409": "drop",
+  "410": "drop",
+  "413": "drop",
+  "415": "drop",
+  "408": "retry",
+  "429": "retry",
+  "500": "retry",
+  "503": "retry",
+  "599": "retry",
+  "204": "drop",
+  "301": "drop",
+  "307": "drop",
+  "308": "drop",
+  "404": "drop",
+  "422": "drop",
+  "no response": "retry"
+}
