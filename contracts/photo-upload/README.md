@@ -23,7 +23,7 @@ part 2  name="image"     Content-Type: image/jpeg         at most 1 MiB (1048576
 ```
 
 - The camera verifies the server certificate and host name. It sends nothing if that fails. There is no plain HTTP.
-- Each camera has its own token. The server accepts a `cameraId` only with the token of that camera.
+- Each camera has its own token and never logs it. The server accepts a `cameraId` only with the token of that camera.
 - The metadata part comes first. The server can then reject a request before it reads the image.
 
 ## Identity and retries
@@ -35,7 +35,7 @@ part 2  name="image"     Content-Type: image/jpeg         at most 1 MiB (1048576
 | `photoIndex` of `photoCount` | Position in the event. Later photos may be missing | Yes |
 | `Kumi-Trigger-Age-Ms` header | Age of the door event when this attempt starts | **No** |
 
-A retry sends the same metadata values and the same image bytes. Only the header changes.
+UUIDs are compared by value, so upper and lower case are equal. A retry sends the same metadata values and the same image bytes. Only the header changes.
 
 | Response | Meaning | Camera |
 | --- | --- | --- |
@@ -45,6 +45,10 @@ A retry sends the same metadata values and the same image bytes. Only the header
 | 401, 403 | Token missing or wrong, or it belongs to another camera | Drop, count and report the error |
 | 409 | Known `photoId` with other metadata or another image | Drop and count. The server keeps the first one |
 | 408, 429, 5xx, no response | Temporary problem | Retry with backoff. Follow `Retry-After` if present |
+| 3xx and every other code | Not part of this contract | Drop, count and report the error |
+
+The camera never follows a redirect, also not to the same host. A redirect could send the photo and the token
+somewhere else. HTTP clients often follow redirects by default, so the firmware must switch that off and test it.
 
 The server answers 201 only after the photo and its metadata are saved. Response bodies and logs never contain
 image data, tokens or metadata of other photos.
@@ -80,3 +84,5 @@ door opening and the first frame that the camera hears. `heardAt` and `capturedA
 - Real photos never enter this repository, an issue, a log or CI. Tests use generated images with
   `source=SYNTHETIC_PHOTO`.
 - Storage, access and deletion are the job of the server. The camera keeps photos in RAM only.
+- After the decision of the phase, everything made from the photos is deleted too, not only the uploaded files. See
+  the [decisions](../../docs/DECISIONS.md#phase-1a-decisions).

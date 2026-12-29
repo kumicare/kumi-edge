@@ -15,7 +15,7 @@
 | 攝影機韌體 | #61、#62 | 開門觸發拍照、加密上傳，主機端測試和編譯通過 |
 | 實機 | #64 | 需要攝影機板，由人燒錄和測試 |
 
-達標門檻是門檻成員認對 95% 以上，且 6 秒內完成。秒數的量法見[契約](../contracts/photo-upload/README.md#measuring-the-seconds)。真實照片不進入這個 repo、issue、log 或 CI，做完決定後就刪除。
+達標門檻是門檻成員認對 95% 以上，且 6 秒內完成。秒數的量法見[契約](../contracts/photo-upload/README.md#measuring-the-seconds)。真實照片不進入這個 repo、issue、log 或 CI，做完決定後，照片和所有衍生資料都要刪除，範圍見[決策](DECISIONS.md#phase-1a-decisions)。
 
 ## Phase 0 · 雙板門磁到 LINE（2026-12-27 結束）
 
