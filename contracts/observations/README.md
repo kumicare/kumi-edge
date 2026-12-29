@@ -227,6 +227,7 @@ the record is `AMBIGUOUS`.
 | `REFRESH` | A neighbour has the same type. Also when the new frame is the earliest of the transition | 0 |
 | `NEW_TRANSITION` | No neighbour has the same type. Below the highest counter this needs evidence, see below | 1 |
 | `NEW_TRANSITION` | An opposite frame inside a stored transition. The frames after it become a transition of their own | 2 |
+| `REMOVED` | Belongs only to a transition that the center already removed, see Retention | 0 |
 | `CONFLICT`, `AMBIGUOUS` | As in the table above. No stored transition changes | 0 |
 
 **Evidence for a late transition.** A lower counter does not prove that a record
@@ -236,9 +237,30 @@ higher counter that was heard later: by `sequence` of the same board and boot, o
 because both are `SYNCED` and the new record is not later. Otherwise it is
 `AMBIGUOUS`. An `UNSYNCED` record from the other board never has this evidence.
 
-A transition ID never changes and is never removed. Only a new transition may
+A transition ID never changes and is never reused. Only a new transition may
 create a notification. It is late if a newer frame was already stored; a split
 marks both new transitions late.
+
+**Retention.** The center may remove a transition together with its frames and
+observations after its retention period, but never the current transition. It
+keeps the epoch, counter, digest and `eventType` of each removed frame, and
+judges every record without a trusted time against them as well.
+
+The outcome is `REMOVED` if a record belongs only to what was removed:
+
+- Without a trusted time: the record would be `SAME_FRAME` or `REFRESH` of a
+  removed frame.
+- With a trusted time: the time is older than the retention period, and counter,
+  digest and `eventType` equal those of a removed frame.
+
+A `REMOVED` record is acknowledged but not stored. It changes no state and
+creates no notification. Every other record follows the normal rules, so an
+`AMBIGUOUS` one is still stored, makes the current state unknown and may cause a
+notice. One exception: a record without a trusted time whose digest contradicts
+only removed frames is `AMBIGUOUS` instead of `CONFLICT`, because no stored
+record is left to refer to.
+
+`tests/observations/timeline.py` does not model retention.
 
 After `CONFLICT` or `AMBIGUOUS` the current state is unknown (null). It is known
 again when a frame with the highest counter is accepted whose `SYNCED` time is
