@@ -1,0 +1,95 @@
+[
+  {
+    "name": "first-photo",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:00.350Z",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "second-photo-of-the-same-opening",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000002",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 2,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:00.700Z",
+      "capturedMonotonicMs": 60700,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "night-without-a-trusted-clock",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000003",
+      "captureEventId": "00000000-0000-4000-8000-000000000101",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 1,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": null,
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "UNSYNCED",
+      "capturedAt": null,
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": true,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  }
+]

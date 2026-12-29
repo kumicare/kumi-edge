@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kumi.local/contracts/photo-upload/photo-upload-v1.schema.json",
+  "title": "Photo upload v1 metadata",
+  "description": "Metadata of one photo that a camera board took after a door opened. It never says who is in the photo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion",
+    "photoId",
+    "captureEventId",
+    "cameraId",
+    "bootId",
+    "photoIndex",
+    "photoCount",
+    "trigger",
+    "clockQuality",
+    "capturedAt",
+    "capturedMonotonicMs",
+    "image",
+    "infraredLight",
+    "source"
+  ],
+  "properties": {
+    "contractVersion": {"const": "photo-upload-v1"},
+    "photoId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identity of one photo. Created once at capture. Every retry reuses it."
+    },
+    "captureEventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identity of one door opening on this camera. All photos of the opening share it."
+    },
+    "cameraId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,100}$",
+      "description": "Camera board. Use a neutral ID, never a room, a person or an address."
+    },
+    "bootId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identity of the camera boot. Monotonic times are comparable only inside one boot."
+    },
+    "photoIndex": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "description": "Position of the photo in its capture event. The first photo is 1."
+    },
+    "photoCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "description": "Photos the camera planned for the event. Fewer may arrive."
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "deviceId", "frameDigest", "heardAt", "heardMonotonicMs"],
+      "properties": {
+        "type": {"const": "DOOR_OPEN"},
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+          "description": "Door sensor, the deviceId of observation-v1."
+        },
+        "frameDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the authenticated door frame, computed like frameEvidence.digest of observation-v1. Never the raw frame."
+        },
+        "heardAt": {
+          "description": "UTC time at which the camera heard the door open. Null unless clockQuality is SYNCED.",
+          "anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]
+        },
+        "heardMonotonicMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The same moment in milliseconds since this boot."
+        }
+      }
+    },
+    "clockQuality": {
+      "enum": ["SYNCED", "UNSYNCED", "UNKNOWN"],
+      "description": "Applies to heardAt and capturedAt."
+    },
+    "capturedAt": {
+      "description": "UTC time of the capture. Null unless clockQuality is SYNCED.",
+      "anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]
+    },
+    "capturedMonotonicMs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same moment in milliseconds since this boot."
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "width", "height", "bytes", "sha256"],
+      "properties": {
+        "format": {"const": "JPEG"},
+        "width": {"type": "integer", "minimum": 1, "maximum": 2048},
+        "height": {"type": "integer", "minimum": 1, "maximum": 2048},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "infraredLight": {
+      "type": "boolean",
+      "description": "True if the infrared light was on during the capture."
+    },
+    "source": {
+      "enum": ["DOOR_CAMERA", "SYNTHETIC_PHOTO"],
+      "description": "SYNTHETIC_PHOTO marks generated test images. They never count in the results of the experiment."
+    }
+  },
+  "if": {"properties": {"clockQuality": {"const": "SYNCED"}}, "required": ["clockQuality"]},
+  "then": {
+    "properties": {
+      "capturedAt": {"type": "string"},
+      "trigger": {"properties": {"heardAt": {"type": "string"}}}
+    }
+  },
+  "else": {
+    "properties": {
+      "capturedAt": {"type": "null"},
+      "trigger": {"properties": {"heardAt": {"type": "null"}}}
+    }
+  }
+}
