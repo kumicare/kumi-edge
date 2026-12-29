@@ -13,6 +13,7 @@
 - Photos go over HTTPS, not MQTT. The broker has small message limits and carries the live door path, which must not compete with images. Each camera has its own token.
 - Door-to-recognition time uses the age of the event from the monotonic clock of the camera, not a difference of two wall clocks. The boards accept up to 15 seconds of clock error, and the limit under test is 6 seconds.
 - The camera driver needs PSRAM, so only the camera app may require it. The door receivers still must not.
-- The maker's documents name two image sensors for this board, OV3660 and GC2145. The firmware supports both and reports which one it found. GC2145 has no JPEG output, so the board must encode the image itself, which costs time.
+- The maker's documents name two image sensors for this board, OV3660 and GC2145. The firmware supports both and reports which one it found in its local diagnostics. GC2145 has no JPEG output, so the board must encode the image itself, which costs time.
 - The camera keeps photos in RAM only. The server stores them for labelling until the decision of the phase on 2027-01-10. Real photos never enter GitHub.
+- Photos of visitors are deleted during labelling, with their face crops and features. The server remembers only the IDs of deleted photos and refuses them, so that a late retry cannot bring one back.
 - After that decision the photo intake stops, and all photos and everything made from them are deleted: face crops, thumbnails, facial features, and copies in backups, logs, temporary folders and on other computers. A later date needs the explicit agreement of the owner. The deletion is tracked in kumi-center.

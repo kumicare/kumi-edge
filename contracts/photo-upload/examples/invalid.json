@@ -448,6 +448,166 @@
     }
   },
   {
+    "name": "time-with-an-offset",
+    "rejectedBy": "schema",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T08:00:00.350+08:00",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "impossible-date",
+    "rejectedBy": "schema",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-13-01T00:00:00Z",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "camera-id-with-a-newline",
+    "rejectedBy": "schema",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a\n",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:00.350Z",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "digest-with-a-newline",
+    "rejectedBy": "schema",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb\n",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:00.350Z",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "photo-id-with-a-newline",
+    "rejectedBy": "schema",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001\n",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:00.350Z",
+      "capturedMonotonicMs": 60350,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
     "name": "png-image",
     "rejectedBy": "schema",
     "metadata": {
@@ -564,6 +724,38 @@
       "clockQuality": "SYNCED",
       "capturedAt": "2026-01-01T00:00:00.350Z",
       "capturedMonotonicMs": 59999,
+      "image": {
+        "format": "JPEG",
+        "width": 64,
+        "height": 48,
+        "bytes": 1039,
+        "sha256": "299103599e60dcec1ad0cd6e96f1c0d7e6ad18d8aa7f7fc03b8470726a51122b"
+      },
+      "infraredLight": false,
+      "source": "SYNTHETIC_PHOTO"
+    }
+  },
+  {
+    "name": "clock-corrected-during-the-opening",
+    "rejectedBy": "rule",
+    "metadata": {
+      "contractVersion": "photo-upload-v1",
+      "photoId": "00000000-0000-4000-8000-000000000001",
+      "captureEventId": "00000000-0000-4000-8000-000000000100",
+      "cameraId": "camera-a",
+      "bootId": "00000000-0000-4000-8000-000000000200",
+      "photoIndex": 1,
+      "photoCount": 3,
+      "trigger": {
+        "type": "DOOR_OPEN",
+        "deviceId": "front-door",
+        "frameDigest": "7dbb85d30d44497b6a1581b6f337a6fca42362955d1161874322c63309a2e6cb",
+        "heardAt": "2026-01-01T00:00:00.000Z",
+        "heardMonotonicMs": 60000
+      },
+      "clockQuality": "SYNCED",
+      "capturedAt": "2026-01-01T00:00:03.350Z",
+      "capturedMonotonicMs": 60350,
       "image": {
         "format": "JPEG",
         "width": 64,

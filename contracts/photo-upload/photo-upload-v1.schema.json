@@ -24,23 +24,19 @@
   "properties": {
     "contractVersion": {"const": "photo-upload-v1"},
     "photoId": {
-      "type": "string",
-      "format": "uuid",
+      "$ref": "#/$defs/uuid",
       "description": "Identity of one photo. Created once at capture. Every retry reuses it."
     },
     "captureEventId": {
-      "type": "string",
-      "format": "uuid",
+      "$ref": "#/$defs/uuid",
       "description": "Identity of one door opening on this camera. All photos of the opening share it."
     },
     "cameraId": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{1,100}$",
+      "$ref": "#/$defs/name",
       "description": "Camera board. Use a neutral ID, never a room, a person or an address."
     },
     "bootId": {
-      "type": "string",
-      "format": "uuid",
+      "$ref": "#/$defs/uuid",
       "description": "Identity of the camera boot. Monotonic times are comparable only inside one boot."
     },
     "photoIndex": {
@@ -58,22 +54,29 @@
     "trigger": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "deviceId", "frameDigest", "heardAt", "heardMonotonicMs"],
+      "required": [
+        "type",
+        "deviceId",
+        "frameDigest",
+        "heardAt",
+        "heardMonotonicMs"
+      ],
       "properties": {
         "type": {"const": "DOOR_OPEN"},
         "deviceId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{1,100}$",
+          "$ref": "#/$defs/name",
           "description": "Door sensor, the deviceId of observation-v1."
         },
         "frameDigest": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
+          "$ref": "#/$defs/sha256",
           "description": "SHA-256 of the authenticated door frame, computed like frameEvidence.digest of observation-v1. Never the raw frame."
         },
         "heardAt": {
           "description": "UTC time at which the camera heard the door open. Null unless clockQuality is SYNCED.",
-          "anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]
+          "anyOf": [
+            {"$ref": "#/$defs/utc"},
+            {"type": "null"}
+          ]
         },
         "heardMonotonicMs": {
           "type": "integer",
@@ -84,11 +87,14 @@
     },
     "clockQuality": {
       "enum": ["SYNCED", "UNSYNCED", "UNKNOWN"],
-      "description": "Applies to heardAt and capturedAt."
+      "description": "Quality of the camera clock when it heard the door. Fixed for the whole capture event. Applies to heardAt and capturedAt."
     },
     "capturedAt": {
-      "description": "UTC time of the capture. Null unless clockQuality is SYNCED.",
-      "anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]
+      "description": "UTC time of the capture: heardAt plus the monotonic time since then. Null unless clockQuality is SYNCED.",
+      "anyOf": [
+        {"$ref": "#/$defs/utc"},
+        {"type": "null"}
+      ]
     },
     "capturedMonotonicMs": {
       "type": "integer",
@@ -98,13 +104,31 @@
     "image": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "width", "height", "bytes", "sha256"],
+      "required": [
+        "format",
+        "width",
+        "height",
+        "bytes",
+        "sha256"
+      ],
       "properties": {
         "format": {"const": "JPEG"},
-        "width": {"type": "integer", "minimum": 1, "maximum": 2048},
-        "height": {"type": "integer", "minimum": 1, "maximum": 2048},
-        "bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2048
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2048
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "sha256": {"$ref": "#/$defs/sha256"}
       }
     },
     "infraredLight": {
@@ -116,17 +140,55 @@
       "description": "SYNTHETIC_PHOTO marks generated test images. They never count in the results of the experiment."
     }
   },
-  "if": {"properties": {"clockQuality": {"const": "SYNCED"}}, "required": ["clockQuality"]},
+  "if": {
+    "properties": {
+      "clockQuality": {"const": "SYNCED"}
+    },
+    "required": [
+      "clockQuality"
+    ]
+  },
   "then": {
     "properties": {
       "capturedAt": {"type": "string"},
-      "trigger": {"properties": {"heardAt": {"type": "string"}}}
+      "trigger": {
+        "properties": {
+          "heardAt": {"type": "string"}
+        }
+      }
     }
   },
   "else": {
     "properties": {
       "capturedAt": {"type": "null"},
-      "trigger": {"properties": {"heardAt": {"type": "null"}}}
+      "trigger": {
+        "properties": {
+          "heardAt": {"type": "null"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+      "not": {"pattern": "\\n"}
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,100}$",
+      "not": {"pattern": "\\n"}
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": {"pattern": "\\n"}
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$",
+      "not": {"pattern": "\\n"}
     }
   }
 }
